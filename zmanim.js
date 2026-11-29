@@ -1304,6 +1304,7 @@ var BUSY0 = false;
 // ------------------------------------------------------------------ page
 document.getElementById("app").outerHTML =
 '<main>' +
+  '<div class="topbar" id="mainbar"><span class="tb-title">Zmanim</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
   '<section aria-label="Devices"><div id="cards" class="cards"></div></section>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
@@ -1356,6 +1357,8 @@ document.getElementById("app").outerHTML =
     '</div>' +
     '</div>' +
   '</section>' +
+  '<section id="setv" class="setv" hidden aria-label="Settings">' +
+  '<div class="topbar"><a class="tb-btn tb-back" href="#">&larr; Back</a><span class="tb-title">Settings</span></div>' +
   '<details class="manage fold" id="zset"><summary>Zmanim settings <span class="sum-note" id="zsum"></span></summary>' +
     '<p class="hint">For all devices. What each device does at candle lighting and havdalah is set in its own Schedules.</p>' +
     '<label>Location<select id="zl" onchange="zchanged()"></select></label><p class="note" id="zlmsg"></p>' +
@@ -1405,7 +1408,17 @@ document.getElementById("app").outerHTML =
     '<div class="row"><button onclick="dadd()">Add device</button><button id="dfbtn" onclick="dfind()">Find devices</button><button class="primary" onclick="dsave()">Save devices</button></div>' +
     '<div id="dfind" class="dfind" aria-live="polite"></div>' +
     '<p class="note" id="dmsg" aria-live="polite"></p></details>' +
+  '</section>' +
 '</main>';
+// two pages in one: the devices (start) and #settings (zmanim settings, checks, manage devices)
+function view() {
+  var set = location.hash === "#settings";
+  document.body.classList.toggle("v-set", set);
+  $("setv").hidden = !set;
+  if (set && SEL) pick(DEVS.indexOf(SEL));       // close an open device first
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", view);
 (function () {
   var h = ""; for (var i = 0; i < 7; i++) h += '<label id="dl' + i + '"><input type="checkbox" id="d' + i + '" onchange="dsty()">' + DN[i] + "</label>";
   $("days").innerHTML = h;
@@ -1413,6 +1426,7 @@ document.getElementById("app").outerHTML =
 })();
 
 document.title = "Zmanim";
+view();
 cards();
 setTZ((function () { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return null; } })());   // until the device says
 rpcLocal("Sys.GetConfig").then(function (c) { if (c && c.location && c.location.tz) { setTZ(c.location.tz); DEVS.forEach(function (d) { if (d.sum) render(d); }); } }).catch(function () {});
