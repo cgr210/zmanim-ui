@@ -288,3 +288,14 @@ input[type=number] { width: 84px; }
 .thch .dot { fill: var(--c-temp); stroke: var(--card); stroke-width: 2; }
 .thch .hit { fill: transparent; cursor: crosshair; }
 .thtip { position: absolute; top: 4px; min-width: 140px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 13px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); pointer-events: none; }
+/* graph period switch, GitHub history set-up */
+.seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { background: transparent; border: 0; padding: 5px 11px; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--sky-low); color: #fff; font-weight: 700; }
+.seg button:focus-visible { outline: 2px solid var(--c-temp); outline-offset: -2px; }
+.seg button[hidden] { display: none; }
+.howto { margin-top: 10px; }
+.howto summary { cursor: pointer; color: var(--muted); }
+.howto ol { padding-left: 20px; margin: 6px 0 0; }
+.howto li { margin: 5px 0; }

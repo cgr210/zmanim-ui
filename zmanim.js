@@ -4,6 +4,7 @@
 
 // ------------------------------------------------------------------ helpers
 var DN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 var DL = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 var SD = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 var FL = ["Every time", "Shabbos only", "Yom Tov only", "First night only"];
@@ -846,7 +847,7 @@ function thRender() {
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
       var keepForm = TH && TH.d === d && $("thset").open;
       TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
-      thStatus(); if (!keepForm) thForm(); thChart(d);
+      thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGhForm(); else thGhStatus(); thChart(d);
       if (!a[1]) { $("thset").open = true; $("thst").innerHTML = '<p class="hint">Temperature control isn\'t set up on this output yet. Choose the probe below and press Save, then add set-points.</p>'; }
     }).catch(function (e) { $("thst").innerHTML = '<p class="empty">Not reachable just now (' + esc(e.message) + ")</p>"; });
 }
@@ -862,61 +863,222 @@ function thStatus() {
       (z.on && z.run >= 60 ? '<span class="th-chip">On for ' + Math.round(z.run / 60) + " min</span>" : "") + "</div>" +
     (z.f ? '<div class="th-fault"><b>' + esc(z.f) + '</b> Heating is stopped until you reset it. Check the system first. <button onclick="thReset()">Reset</button></div>' : "");
 }
-// 24-hour graph: pool temperature (line), set-point (dashed step), heating (shaded bands). One axis, °C.
-var THG = null;
-function thChart(d) {
-  thCmd(d, "hist=" + d.sw).then(function (r) {
-    if (SEL !== d) return;
-    var el = $("thch"), h = r.h || [], n = h.length, s = d.sum;
-    if (n < 2) { el.innerHTML = '<p class="empty">Building up: a point every 10 minutes.</p>'; THG = null; return; }
-    var pts = h.map(function (p, i) {
-      var a = Math.floor(p / 1e6), b = Math.floor((p % 1e6) / 100), m = p % 100;
-      return { t: (r.s - n + i + 1) * 600, v: a ? (a - 1000) / 10 : null, sp: b ? (b - 1000) / 10 : null, m: m };
-    });
-    var t1 = r.s * 600, t0 = t1 - 86400, lo = Infinity, hi = -Infinity;
-    pts.forEach(function (p) { [p.v, p.sp].forEach(function (x) { if (x !== null) { lo = Math.min(lo, x); hi = Math.max(hi, x); } }); });
-    if (lo === Infinity) { el.innerHTML = '<p class="empty">No readings yet.</p>'; return; }
-    lo = Math.floor(lo - 1); hi = Math.ceil(hi + 1);
-    var W = 600, H = 220, L = 34, R = 8, T = 10, B = 24, w = W - L - R, ht = H - T - B;
-    function X(t) { return L + (t - t0) / 86400 * w; }
-    function Y(v) { return T + (hi - v) / (hi - lo) * ht; }
-    var step = (hi - lo) > 12 ? 5 : (hi - lo) > 5 ? 2 : 1, g = "";
-    for (var v = Math.ceil(lo / step) * step; v <= hi; v += step)
-      g += '<line class="g" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '"/><text class="ax" x="' + (L - 6) + '" y="' + (Y(v) + 4).toFixed(1) + '" text-anchor="end">' + v + "°</text>";
-    for (var k = 0; k <= 4; k++) { var tx = t0 + k * 21600; g += '<text class="ax" x="' + X(tx).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + (k === 0 ? "start" : k === 4 ? "end" : "middle") + '">' + hm(tx, s && s.off) + "</text>"; }
-    var bands = pts.map(function (p) { return p.m && p.t > t0 ? '<rect class="hb" x="' + X(p.t - 600).toFixed(1) + '" width="' + (w / 144 + 0.3).toFixed(1) + '" y="' + T + '" height="' + ht + '" opacity="' + (0.25 + 0.55 * p.m / 10).toFixed(2) + '"/>' : ""; }).join("");
-    function path(key, stepped) {
-      var dd = "", pen = false, prev = null;
-      pts.forEach(function (p) {
-        if (p.t <= t0 || p[key] === null) { pen = false; return; }
-        var x = X(p.t).toFixed(1), y = Y(p[key]).toFixed(1);
-        if (!pen) dd += "M" + x + " " + y; else dd += stepped ? "H" + x + "V" + y : "L" + x + " " + y;
-        pen = true; prev = p;
-      });
-      return dd;
-    }
-    el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Pool temperature and set-point over the last 24 hours">' + g + bands +
-      '<path class="ls" d="' + path("sp", true) + '"/><path class="lt" d="' + path("v", false) + '"/>' +
-      '<line id="thx" class="cx" y1="' + T + '" y2="' + (T + ht) + '" x1="0" x2="0" visibility="hidden"/><circle id="thdot" class="dot" r="4" visibility="hidden"/>' +
-      '<rect class="hit" x="' + L + '" y="' + T + '" width="' + w + '" height="' + ht + '" onmousemove="thHover(event)" ontouchmove="thHover(event)" onmouseleave="thHover(null)"/></svg>' +
-      '<div id="thtip" class="thtip" hidden></div>';
-    THG = { pts: pts, X: X, Y: Y, L: L, w: w, t0: t0, W: W, off: s && s.off, ts: s && s.ts };
-  }).catch(function () { $("thch").innerHTML = '<p class="empty">Graph not available (update the thermo script to v1.2).</p>'; THG = null; });
+// Graph: pool temperature (line), set-point (dashed step), heating (shaded bands). One axis, °C.
+// 24 h: 5-minute points in the Shelly's memory; 7 days: hourly points kept on the Shelly;
+// 30 days / all kept: the daily files the Shelly uploads to GitHub, read with this browser's GitHub token.
+var THG = null, THR = "d", THF = {}, THA = {};
+var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+function thDec(s, start, step) {                 // packed points -> [{t: end of the step, v, sp, m}]
+  var out = [];
+  function n2(i) { return B64.indexOf(s.charAt(i)) * 64 + B64.indexOf(s.charAt(i + 1)); }
+  for (var i = 0; i + 5 <= s.length; i += 5) {
+    var a = n2(i), b = n2(i + 2), m = B64.indexOf(s.charAt(i + 4));
+    out.push({ t: start + (i / 5 + 1) * step, v: a ? (a - 1000) / 10 : null, sp: b ? (b - 1000) / 10 : null, m: m < 0 ? 0 : m });
+  }
+  return out;
 }
+function thBucket(pts, size) {                   // 5-minute points -> steps of size seconds: average, last set-point, minutes heating
+  var by = {}, keys = [];
+  pts.forEach(function (p) {
+    var k = Math.ceil(p.t / size) * size, b = by[k];
+    if (!b) { b = by[k] = { t: k, n: 0, sum: 0, sp: null, m: 0 }; keys.push(k); }
+    if (p.v !== null) { b.n++; b.sum += p.v; }
+    if (p.sp !== null) b.sp = p.sp;
+    b.m += p.m;
+  });
+  return keys.map(function (k) { var b = by[k]; return { t: k, v: b.n ? Math.round(b.sum / b.n * 10) / 10 : null, sp: b.sp, m: b.m }; });
+}
+function thRange(r) {
+  THR = r; THG = null;
+  Array.prototype.forEach.call(document.querySelectorAll("#thrg button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-r") === r ? "true" : "false"); });
+  if (TH) thChart(TH.d);
+}
+function ghRaw(repo, path) {                     // a file on the log branch; null = not there
+  var t = tokGet() || (window.SIM ? "demo" : "");
+  return fetch("https://api.github.com/repos/" + repo + "/contents/" + path + "?ref=log", { cache: "no-store",
+    headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28" } })
+    .then(function (r) {
+      if (r.status === 404) return null;
+      if (r.status === 401) throw new Error("GitHub didn't accept this browser's token");
+      if (!r.ok) throw new Error("GitHub said " + r.status);
+      return r.text();
+    });
+}
+function ghCan(repo) {                           // can this browser's token read the repo? (GitHub answers 404 when it can't)
+  if (THA[repo]) return THA[repo];
+  var t = tokGet() || (window.SIM ? "demo" : "");
+  if (!t) return Promise.reject(new Error("To see more than 7 days, this browser needs a GitHub token that can read " + repo + ": Settings, Add a location, GitHub token."));
+  return (THA[repo] = fetch("https://api.github.com/repos/" + repo, { cache: "no-store", headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github+json" } })
+    .then(function (r) {
+      if (r.ok) return true;
+      delete THA[repo];
+      if (r.status === 401) throw new Error("GitHub didn't accept this browser's token.");
+      throw new Error("This browser's GitHub token can't read " + repo + ". Add the repo to the token on GitHub (Contents: Read).");
+    }, function (e) { delete THA[repo]; throw new Error("GitHub not reachable (" + e.message + ")."); }));
+}
+function thFiles(d, g, days, ch, td) {            // the day files, newest last; days before yesterday are kept in this browser
+  var list = [], done = 0;
+  for (var i = days - 1; i >= 0; i--) list.push(td - i);
+  function key(dy) { return g.r + "/" + g.p + "/" + ch + "/" + new Date(dy * 864e5).toISOString().slice(0, 10) + ".json"; }
+  function one(dy) {
+    var k = key(dy), old = dy < td - 1;
+    if (old && k in THF) return Promise.resolve(THF[k]);
+    if (old) { try { var c = localStorage.getItem("zmanim-th:" + k); if (c !== null) return Promise.resolve(THF[k] = c || null); } catch (e) { } }
+    return ghRaw(g.r, k.slice(g.r.length + 1)).then(function (txt) {
+      if (old) { THF[k] = txt; try { localStorage.setItem("zmanim-th:" + k, txt || ""); } catch (e) { } }
+      return txt;
+    });
+  }
+  var res = {}, at = 0;
+  function worker() {
+    if (at >= list.length) return Promise.resolve();
+    var dy = list[at++];
+    return one(dy).then(function (txt) {
+      res[dy] = txt; done++;
+      if (SEL === d && $("thch") && list.length > 8) $("thch").innerHTML = '<p class="empty">Reading from GitHub: ' + done + " of " + list.length + " days</p>";
+      return worker();
+    });
+  }
+  var w = []; for (var k = 0; k < 6; k++) w.push(worker());
+  return Promise.all(w).then(function () {
+    var pts = [];
+    list.forEach(function (dy) {
+      var f = null; try { f = res[dy] && JSON.parse(res[dy]); } catch (e) { }
+      var p = f && f.p ? thDec(f.p, dy * 86400, 300) : [];
+      if (!p.length) pts.push({ t: dy * 86400 + 300, v: null, sp: null, m: 0 });   // a missing day breaks the line
+      pts = pts.concat(p);
+    });
+    return pts;
+  });
+}
+function thChart(d) {
+  var r = THR, el = $("thch"), s = d.sum, g = TH && TH.d === d && TH.st ? TH.st.gh : null;
+  $("thhint").textContent = r === "d" ? "Every 5 minutes, kept in the Shelly's memory" + (g ? " (and on GitHub, so it comes back after a restart)." : ": starts again after a restart.") :
+    r === "w" ? "Hourly, kept on the Shelly over restarts." : g ? "From GitHub (" + g.r + "), shown in " + (r === "m" ? "2-hour" : g.k > 200 ? "12-hour" : "6-hour") + " steps." : "";
+  $("thrg-m").hidden = $("thrg-a").hidden = !g;
+  if ((r === "m" || r === "a") && !g) { thRange("d"); return; }
+  if (r === "d" || r === "w") {
+    thCmd(d, "hist=" + d.sw).then(function (h) {
+      if (SEL !== d || THR !== r) return;
+      var pts, t1, span, step;
+      if (h.h) {                                 // thermo v1.2: 10-minute points, newest last
+        var n = h.h.length; t1 = h.s * 600; span = 86400; step = 600;
+        pts = h.h.map(function (p, i) { var a = Math.floor(p / 1e6), b = Math.floor((p % 1e6) / 100); return { t: (h.s - n + i + 1) * 600, v: a ? (a - 1000) / 10 : null, sp: b ? (b - 1000) / 10 : null, m: p % 100 }; });
+        if (r === "w") { el.innerHTML = '<p class="empty">Update the thermo script to v1.3 for 7 days.</p>'; THG = null; return; }
+      } else if (!h.ls) { el.innerHTML = '<p class="empty">Building up: a point every 5 minutes.</p>'; THG = null; return; }
+      else if (r === "d") { t1 = h.ls * 300; span = 86400; step = 300; pts = thDec(h.b.s, h.b.d * 86400, 300).concat(thDec(h.a.s, h.a.d * 86400, 300)); }
+      else { t1 = (h.wh + 1) * 3600; span = 7 * 86400; step = 3600; pts = thDec(h.w, t1 - h.w.length / 5 * 3600, 3600); }
+      thDraw(d, pts, t1 - span, t1, step);
+    }).catch(function () { el.innerHTML = '<p class="empty">Graph not available (update the thermo script to v1.3).</p>'; THG = null; });
+    return;
+  }
+  if (THG && THG.r === r && THG.dv === d && Date.now() - THG.at < 300000) return;   // GitHub ranges: read again every 5 minutes
+  var days = r === "m" ? 30 : g.k, size = r === "m" ? 7200 : g.k > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000), td = Math.floor(T / 86400);
+  el.innerHTML = '<p class="empty">Reading from GitHub</p>';
+  ghCan(g.r).then(function () { return thFiles(d, g, days, d.sw, td); }).then(function (pts) {
+    if (SEL !== d || THR !== r) return;
+    var t1 = Math.ceil(T / size) * size;
+    thDraw(d, thBucket(pts.filter(function (p) { return p.t <= T; }), size), t1 - days * 86400, t1, size);
+    if (THG) { THG.r = r; THG.dv = d; THG.at = Date.now(); }
+  }).catch(function (e) { if (SEL === d && THR === r) { el.innerHTML = '<p class="empty">' + esc(e.message) + "</p>"; THG = null; } });
+}
+function thDraw(d, pts, t0, t1, step) {
+  var el = $("thch"), s = d.sum, off = s && s.off, span = t1 - t0, lo = Infinity, hi = -Infinity;
+  pts = pts.filter(function (p) { return p.t > t0 && p.t <= t1; });
+  pts.forEach(function (p) { [p.v, p.sp].forEach(function (x) { if (x !== null) { lo = Math.min(lo, x); hi = Math.max(hi, x); } }); });
+  if (lo === Infinity) { el.innerHTML = '<p class="empty">No readings in this period yet.</p>'; THG = null; return; }
+  lo = Math.floor(lo - 1); hi = Math.ceil(hi + 1);
+  var W = 600, H = 220, L = 34, R = 8, T = 10, B = 24, w = W - L - R, ht = H - T - B, mmax = step / 60;
+  function X(t) { return L + (t - t0) / span * w; }
+  function Y(v) { return T + (hi - v) / (hi - lo) * ht; }
+  var ys = (hi - lo) > 12 ? 5 : (hi - lo) > 5 ? 2 : 1, g = "";
+  for (var v = Math.ceil(lo / ys) * ys; v <= hi; v += ys)
+    g += '<line class="g" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '"/><text class="ax" x="' + (L - 6) + '" y="' + (Y(v) + 4).toFixed(1) + '" text-anchor="end">' + v + "°</text>";
+  var ticks = [];
+  if (span <= 86400) for (var k = 0; k <= 4; k++) ticks.push([t0 + k * span / 4, hm(t0 + k * span / 4, off)]);
+  else {                                         // local midnights, labelled with the day (7 days) or the date
+    var per = span <= 8 * 86400 ? 1 : Math.ceil(span / 86400 / 6), m0 = wall(Math.floor((t0 + O(t0, off)) / 86400) * 86400 + 86400, off);
+    for (var tm = m0, n = 0; tm < t1; tm = wall(Math.round((tm + O(tm, off)) / 86400) * 86400 + 86400, off), n++) {
+      if (n % per) continue;
+      var dd = local(tm, off);
+      ticks.push([tm, span <= 8 * 86400 ? DN[dd.getUTCDay()] : dd.getUTCDate() + " " + MON[dd.getUTCMonth()]]);
+    }
+  }
+  ticks.forEach(function (k, i) {
+    var x = X(k[0]), a = span <= 86400 ? (i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle") : "start";
+    if (span > 86400) g += '<line class="g" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + T + '" y2="' + (T + ht) + '"/>';
+    g += '<text class="ax" x="' + (span > 86400 ? x + 3 : x).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + a + '">' + k[1] + "</text>";
+  });
+  var bw = Math.max(0.6, w * step / span + 0.3);   // heating: 5-minute points darker the longer it heated; longer steps by the share of the step
+  var bands = pts.map(function (p) { return p.m ? '<rect class="hb" x="' + X(p.t - step).toFixed(1) + '" width="' + bw.toFixed(1) + '" y="' + T + '" height="' + ht + '" opacity="' + (step <= 300 ? 0.25 + 0.55 * Math.min(1, p.m / mmax) : 0.06 + 0.8 * Math.min(1, p.m / mmax)).toFixed(2) + '"/>' : ""; }).join("");
+  function path(key, stepped) {
+    var dd = "", pen = false, last = null;
+    pts.forEach(function (p) {
+      if (p[key] === null || (last !== null && p.t - last > step * 1.5)) pen = false;   // gap: lift the pen
+      if (p[key] === null) return;
+      var x = X(p.t).toFixed(1), y = Y(p[key]).toFixed(1);
+      if (!pen) dd += "M" + x + " " + y; else dd += stepped ? "H" + x + "V" + y : "L" + x + " " + y;
+      pen = true; last = p.t;
+    });
+    return dd;
+  }
+  var what = span <= 86400 ? "the last 24 hours" : span <= 8 * 86400 ? "the last 7 days" : "the last " + Math.round(span / 86400) + " days";
+  el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Pool temperature and set-point over ' + what + '">' + g + bands +
+    '<path class="ls" d="' + path("sp", true) + '"/><path class="lt" d="' + path("v", false) + '"/>' +
+    '<line id="thx" class="cx" y1="' + T + '" y2="' + (T + ht) + '" x1="0" x2="0" visibility="hidden"/><circle id="thdot" class="dot" r="4" visibility="hidden"/>' +
+    '<rect class="hit" x="' + L + '" y="' + T + '" width="' + w + '" height="' + ht + '" onmousemove="thHover(event)" ontouchmove="thHover(event)" onmouseleave="thHover(null)"/></svg>' +
+    '<div id="thtip" class="thtip" hidden></div>';
+  THG = { pts: pts, X: X, Y: Y, L: L, w: w, t0: t0, span: span, W: W, off: off, ts: s && s.ts, step: step };
+}
+function thMins(m) { return m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + m % 60 + " min" : ""); }
 function thHover(ev) {
   var x = $("thx"), dot = $("thdot"), tip = $("thtip");
   if (!THG || !ev) { if (x) { x.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.hidden = true; } return; }
   var svg = ev.currentTarget.ownerSVGElement, box = svg.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - box.left;
-  var t = THG.t0 + ((cx / box.width * THG.W) - THG.L) / THG.w * 86400, best = null;
-  THG.pts.forEach(function (p) { if (p.t > THG.t0 && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p; });
+  var t = THG.t0 + ((cx / box.width * THG.W) - THG.L) / THG.w * THG.span, best = null;
+  THG.pts.forEach(function (p) { if (!best || Math.abs(p.t - t) < Math.abs(best.t - t)) best = p; });
   if (!best) return;
-  var px = THG.X(best.t);
+  var px = THG.X(best.t), st = THG.step, from = best.t - st;
   x.setAttribute("x1", px); x.setAttribute("x2", px); x.setAttribute("visibility", "visible");
   if (best.v !== null) { dot.setAttribute("cx", px); dot.setAttribute("cy", THG.Y(best.v)); dot.setAttribute("visibility", "visible"); } else dot.setAttribute("visibility", "hidden");
-  tip.innerHTML = "<b>" + esc(dayLabel(best.t, THG.ts, THG.off) + " " + hm(best.t, THG.off)) + "</b><br>Pool " + (best.v === null ? "–" : best.v.toFixed(1) + " °C") +
-    "<br>Set-point " + (best.sp === null ? "–" : best.sp.toFixed(1) + " °C") + "<br>Heating " + best.m + " of 10 min";
+  var when = st <= 300 ? dayLabel(best.t, THG.ts, THG.off) + " " + hm(best.t, THG.off) : dmy(from, THG.off) + " " + hm(from, THG.off) + "–" + hm(best.t, THG.off);
+  tip.innerHTML = "<b>" + esc(when) + "</b><br>Pool " + (best.v === null ? "–" : best.v.toFixed(1) + " °C" + (st > 300 ? " (average)" : "")) +
+    "<br>Set-point " + (best.sp === null ? "–" : best.sp.toFixed(1) + " °C") + "<br>Heating " + thMins(best.m) + " of " + thMins(st / 60);
   tip.hidden = false;
-  var left = px / THG.W * box.width; tip.style.left = Math.max(0, Math.min(box.width - 150, left + 10)) + "px";
+  var left = px / THG.W * box.width; tip.style.left = Math.max(0, Math.min(box.width - 170, left + 10)) + "px";
+}
+// GitHub upload settings (for the whole Shelly: every relay with temperature control)
+function thGhForm() {
+  var g = TH.st.gh, ok = TH.st.st !== false;
+  $("thgr").value = g ? g.r : ""; $("thgt").value = ""; $("thgk").value = String(g ? g.k : 62);
+  $("thgt").placeholder = g && g.tok ? "Saved (leave empty to keep it)" : "github_pat_...";
+  $("thgoff").hidden = !g; $("thgform").hidden = !ok;
+  thGhStatus();
+}
+function thGhStatus() {
+  var g = TH.st.gh, s = TH.d.sum, el = $("thghst");
+  if (TH.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history on GitHub."; return; }
+  if (!g) { el.textContent = "Off. The graph shows up to 7 days from the Shelly itself."; return; }
+  el.textContent = g.err ? "Not uploading: " + g.err + ". It keeps the readings (up to 2 days) and tries again every 5 minutes." :
+    g.ok ? "Uploading to " + g.r + " every 5 minutes. Last upload " + dayLabel(g.ok, s ? s.ts : g.ok, s && s.off).toLowerCase() + " at " + hm(g.ok, s && s.off) + ". Keeps " + thKeep(g.k) + "." :
+    "Starting: the first upload is within 5 minutes.";
+}
+function thKeep(k) { var o = $("thgk").querySelector('option[value="' + k + '"]'); return o ? o.textContent.toLowerCase() : k + " days"; }
+function thGhSave() {
+  var r = $("thgr").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, ""), t = $("thgt").value.trim(), k = +$("thgk").value, g = TH.st.gh;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { $("thgmsg").textContent = "Repo is owner/name, e.g. cgr210/zmanim-data"; return; }
+  if (r === GH) { $("thgmsg").textContent = "Use a separate repo, not the one this page comes from"; return; }
+  if (!t && !(g && g.tok)) { $("thgmsg").textContent = "Paste the token for this Shelly"; return; }
+  if (t && !/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) { $("thgmsg").textContent = "That doesn't look like a GitHub token (it starts with github_pat_)"; return; }
+  $("thgmsg").textContent = "Saving";
+  thCmd(TH.d, "gh=" + JSON.stringify({ r: r, t: t, k: k })).then(function (st) {
+    if (st.err) throw new Error(st.err);
+    TH.st = st; thGhForm(); $("thgmsg").textContent = "Saved. The Shelly uploads every 5 minutes; the status above shows how it goes.";
+  }).catch(function (e) { $("thgmsg").textContent = "Not saved: " + e.message; });
+}
+function thGhOff() {
+  thCmd(TH.d, 'gh={"r":""}').then(function (st) { TH.st = st; thGhForm(); thRange(THR === "m" || THR === "a" ? "d" : THR); $("thgmsg").textContent = "Stopped. The files already on GitHub stay there."; })
+    .catch(function (e) { $("thgmsg").textContent = "Failed: " + e.message; });
 }
 function thOpts(sel, list, none, cur, unit) {
   $(sel).innerHTML = (none ? '<option value="-1">' + none + "</option>" : "") + list.map(function (x) {
@@ -1678,8 +1840,11 @@ document.getElementById("app").outerHTML =
     '<div class="tabp" id="t-hist" role="tabpanel" hidden><div class="ph"><p class="hint">Last switching on this output.</p><button class="ph-btn" onclick="hclear()">Clear</button></div><ul id="hist" class="evs"></ul></div>' +
     '<div class="tabp" id="t-tmp" role="tabpanel" hidden>' +
       '<div id="thst" class="thst" aria-live="polite"></div>' +
-      '<div class="thch-wrap"><div class="thch-head"><h4>Last 24 hours</h4><span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
-        '<div id="thch" class="thch"></div><p class="hint">Kept in the Shelly\'s memory: starts again after a restart.</p></div>' +
+      '<div class="thch-wrap"><div class="thch-head"><div class="seg" id="thrg" role="group" aria-label="Period">' +
+          '<button data-r="d" aria-pressed="true" onclick="thRange(\'d\')">24 h</button><button data-r="w" aria-pressed="false" onclick="thRange(\'w\')">7 days</button>' +
+          '<button data-r="m" id="thrg-m" aria-pressed="false" onclick="thRange(\'m\')" hidden>30 days</button><button data-r="a" id="thrg-a" aria-pressed="false" onclick="thRange(\'a\')" hidden>All kept</button></div>' +
+          '<span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
+        '<div id="thch" class="thch"></div><p class="hint" id="thhint"></p></div>' +
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
         '<details class="sub" id="thset"><summary>Probe and settings</summary>' +
           '<label>Pool probe<select id="thp"></select></label>' +
@@ -1688,6 +1853,19 @@ document.getElementById("app").outerHTML =
           '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
           '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
           '<p class="hint">The relay only calls for heat. Keep an independent hard-wired high-limit thermostat on the heat exchanger.</p></details>' +
+        '<details class="sub" id="thgh"><summary>Long-term history on GitHub</summary>' +
+          '<p class="hint" id="thghst" aria-live="polite"></p>' +
+          '<div id="thgform"><p class="hint">For this whole Shelly (every pool on it). It uploads a file per pool per day every 5 minutes to a private repo of yours, deletes files older than you keep, and clears the repo\'s history every 30 days so it stays small.</p>' +
+          '<label>Repo<input id="thgr" placeholder="cgr210/zmanim-data" autocomplete="off" spellcheck="false"></label>' +
+          '<label>Token for this Shelly<input type="password" id="thgt" autocomplete="off" spellcheck="false"></label>' +
+          '<label>Keep<select id="thgk"><option value="31">1 month</option><option value="62">2 months</option><option value="92">3 months</option><option value="183">6 months</option><option value="366">1 year</option><option value="731">2 years</option></select></label>' +
+          '<div class="row"><button class="primary" onclick="thGhSave()">Save</button><button id="thgoff" onclick="thGhOff()">Stop uploading</button></div>' +
+          '<details class="howto"><summary>Setting up the repo and the token</summary><ol>' +
+            '<li>On GitHub: <b>New repository</b>, name it e.g. <b>zmanim-data</b>, choose <b>Private</b>, tick <b>Add a README</b>, create.</li>' +
+            '<li>Settings, Developer settings, <b>Fine-grained tokens</b>, Generate new token. Repository access: <b>Only select repositories</b>, zmanim-data. Permissions: <b>Contents: Read and write</b>. Expiry: as long as GitHub allows; make a new one before it runs out.</li>' +
+            '<li>Paste it above and press Save. It stays on the Shelly and is never shown again. It can only write to that repo.</li>' +
+            '<li>To see 30 days and more here, this browser\'s own GitHub token (Settings, Add a location) needs <b>Contents: Read</b> on zmanim-data too.</li></ol></details></div>' +
+          '<p class="note" id="thgmsg" aria-live="polite"></p></details>' +
       '</div><p class="note" id="thmsg" aria-live="polite"></p></div>' +
     '<div class="tabp" id="t-in" role="tabpanel" hidden>' + 
     '<div id="ipanel">' +
