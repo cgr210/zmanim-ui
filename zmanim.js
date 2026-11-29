@@ -846,7 +846,7 @@ function thRender() {
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
       var keepForm = TH && TH.d === d && $("thset").open;
       TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
-      thStatus(); if (!keepForm) thForm();
+      thStatus(); if (!keepForm) thForm(); thChart(d);
       if (!a[1]) { $("thset").open = true; $("thst").innerHTML = '<p class="hint">Temperature control isn\'t set up on this output yet. Choose the probe below and press Save, then add set-points.</p>'; }
     }).catch(function (e) { $("thst").innerHTML = '<p class="empty">Not reachable just now (' + esc(e.message) + ")</p>"; });
 }
@@ -861,6 +861,62 @@ function thStatus() {
     '<div class="th-chips">' + state +
       (z.on && z.run >= 60 ? '<span class="th-chip">On for ' + Math.round(z.run / 60) + " min</span>" : "") + "</div>" +
     (z.f ? '<div class="th-fault"><b>' + esc(z.f) + '</b> Heating is stopped until you reset it. Check the system first. <button onclick="thReset()">Reset</button></div>' : "");
+}
+// 24-hour graph: pool temperature (line), set-point (dashed step), heating (shaded bands). One axis, °C.
+var THG = null;
+function thChart(d) {
+  thCmd(d, "hist=" + d.sw).then(function (r) {
+    if (SEL !== d) return;
+    var el = $("thch"), h = r.h || [], n = h.length, s = d.sum;
+    if (n < 2) { el.innerHTML = '<p class="empty">Building up: a point every 10 minutes.</p>'; THG = null; return; }
+    var pts = h.map(function (p, i) {
+      var a = Math.floor(p / 1e6), b = Math.floor((p % 1e6) / 100), m = p % 100;
+      return { t: (r.s - n + i + 1) * 600, v: a ? (a - 1000) / 10 : null, sp: b ? (b - 1000) / 10 : null, m: m };
+    });
+    var t1 = r.s * 600, t0 = t1 - 86400, lo = Infinity, hi = -Infinity;
+    pts.forEach(function (p) { [p.v, p.sp].forEach(function (x) { if (x !== null) { lo = Math.min(lo, x); hi = Math.max(hi, x); } }); });
+    if (lo === Infinity) { el.innerHTML = '<p class="empty">No readings yet.</p>'; return; }
+    lo = Math.floor(lo - 1); hi = Math.ceil(hi + 1);
+    var W = 600, H = 220, L = 34, R = 8, T = 10, B = 24, w = W - L - R, ht = H - T - B;
+    function X(t) { return L + (t - t0) / 86400 * w; }
+    function Y(v) { return T + (hi - v) / (hi - lo) * ht; }
+    var step = (hi - lo) > 12 ? 5 : (hi - lo) > 5 ? 2 : 1, g = "";
+    for (var v = Math.ceil(lo / step) * step; v <= hi; v += step)
+      g += '<line class="g" x1="' + L + '" x2="' + (W - R) + '" y1="' + Y(v).toFixed(1) + '" y2="' + Y(v).toFixed(1) + '"/><text class="ax" x="' + (L - 6) + '" y="' + (Y(v) + 4).toFixed(1) + '" text-anchor="end">' + v + "°</text>";
+    for (var k = 0; k <= 4; k++) { var tx = t0 + k * 21600; g += '<text class="ax" x="' + X(tx).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="' + (k === 0 ? "start" : k === 4 ? "end" : "middle") + '">' + hm(tx, s && s.off) + "</text>"; }
+    var bands = pts.map(function (p) { return p.m && p.t > t0 ? '<rect class="hb" x="' + X(p.t - 600).toFixed(1) + '" width="' + (w / 144 + 0.3).toFixed(1) + '" y="' + T + '" height="' + ht + '" opacity="' + (0.25 + 0.55 * p.m / 10).toFixed(2) + '"/>' : ""; }).join("");
+    function path(key, stepped) {
+      var dd = "", pen = false, prev = null;
+      pts.forEach(function (p) {
+        if (p.t <= t0 || p[key] === null) { pen = false; return; }
+        var x = X(p.t).toFixed(1), y = Y(p[key]).toFixed(1);
+        if (!pen) dd += "M" + x + " " + y; else dd += stepped ? "H" + x + "V" + y : "L" + x + " " + y;
+        pen = true; prev = p;
+      });
+      return dd;
+    }
+    el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Pool temperature and set-point over the last 24 hours">' + g + bands +
+      '<path class="ls" d="' + path("sp", true) + '"/><path class="lt" d="' + path("v", false) + '"/>' +
+      '<line id="thx" class="cx" y1="' + T + '" y2="' + (T + ht) + '" x1="0" x2="0" visibility="hidden"/><circle id="thdot" class="dot" r="4" visibility="hidden"/>' +
+      '<rect class="hit" x="' + L + '" y="' + T + '" width="' + w + '" height="' + ht + '" onmousemove="thHover(event)" ontouchmove="thHover(event)" onmouseleave="thHover(null)"/></svg>' +
+      '<div id="thtip" class="thtip" hidden></div>';
+    THG = { pts: pts, X: X, Y: Y, L: L, w: w, t0: t0, W: W, off: s && s.off, ts: s && s.ts };
+  }).catch(function () { $("thch").innerHTML = '<p class="empty">Graph not available (update the thermo script to v1.2).</p>'; THG = null; });
+}
+function thHover(ev) {
+  var x = $("thx"), dot = $("thdot"), tip = $("thtip");
+  if (!THG || !ev) { if (x) { x.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); tip.hidden = true; } return; }
+  var svg = ev.currentTarget.ownerSVGElement, box = svg.getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - box.left;
+  var t = THG.t0 + ((cx / box.width * THG.W) - THG.L) / THG.w * 86400, best = null;
+  THG.pts.forEach(function (p) { if (p.t > THG.t0 && (!best || Math.abs(p.t - t) < Math.abs(best.t - t))) best = p; });
+  if (!best) return;
+  var px = THG.X(best.t);
+  x.setAttribute("x1", px); x.setAttribute("x2", px); x.setAttribute("visibility", "visible");
+  if (best.v !== null) { dot.setAttribute("cx", px); dot.setAttribute("cy", THG.Y(best.v)); dot.setAttribute("visibility", "visible"); } else dot.setAttribute("visibility", "hidden");
+  tip.innerHTML = "<b>" + esc(dayLabel(best.t, THG.ts, THG.off) + " " + hm(best.t, THG.off)) + "</b><br>Pool " + (best.v === null ? "–" : best.v.toFixed(1) + " °C") +
+    "<br>Set-point " + (best.sp === null ? "–" : best.sp.toFixed(1) + " °C") + "<br>Heating " + best.m + " of 10 min";
+  tip.hidden = false;
+  var left = px / THG.W * box.width; tip.style.left = Math.max(0, Math.min(box.width - 150, left + 10)) + "px";
 }
 function thOpts(sel, list, none, cur, unit) {
   $(sel).innerHTML = (none ? '<option value="-1">' + none + "</option>" : "") + list.map(function (x) {
@@ -1622,6 +1678,8 @@ document.getElementById("app").outerHTML =
     '<div class="tabp" id="t-hist" role="tabpanel" hidden><div class="ph"><p class="hint">Last switching on this output.</p><button class="ph-btn" onclick="hclear()">Clear</button></div><ul id="hist" class="evs"></ul></div>' +
     '<div class="tabp" id="t-tmp" role="tabpanel" hidden>' +
       '<div id="thst" class="thst" aria-live="polite"></div>' +
+      '<div class="thch-wrap"><div class="thch-head"><h4>Last 24 hours</h4><span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
+        '<div id="thch" class="thch"></div><p class="hint">Kept in the Shelly\'s memory: starts again after a restart.</p></div>' +
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
         '<details class="sub" id="thset"><summary>Probe and settings</summary>' +
           '<label>Pool probe<select id="thp"></select></label>' +
