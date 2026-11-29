@@ -28,7 +28,7 @@ var CORE = 3, SW = 0, NM = "Shower Lights", PEERS = [];
     <button onclick="SIM.wall()" title="Flips Shower Lights as if someone used the Shelly app">App switch</button>
     <button onclick="SIM.press()" title="A press of the push button wired to Shower Lights' input">Press button</button>
     <button onclick="SIM.reset()">Reset demo</button>
-    <span class="sim-note" id="simNote">Pretend devices (a Mini, a Pro 1 and a 4-relay Pro 4PM on the page, plus two more to find with Find devices) run the real zmanim script with the real times file. Changes are kept in this browser until you press Reset demo.</span>
+    <span class="sim-note" id="simNote">Pretend devices in two groups: Home (a Mini, a Pro 1 and a 4-relay Pro 4PM) and Kitchen (two Shelly 1); switch groups at the top of the page. They run the real zmanim script with the real times file. Changes are kept in this browser until you press Reset demo.</span>
   </div>
 </div>
 <main id="app">Loading the simulated devices</main>
@@ -40,7 +40,7 @@ let CFG={loc:"london",switchId:0,restoreOnBoot:true,refreshHrs:6,gh:"cgr210/zman
 /* Simulator: two pretend Shellys running the real core script in the browser.
    The page code (zmanim.js) talks to "/rpc" exactly as on a real Shelly; fetch() is intercepted here. */
 var SIM = (function () {
-  var STORE = "zmanim-demo-v3", TIMES = "https://raw.githubusercontent.com/cgr210/zmanim-ui/main/times/london.csv";
+  var STORE = "zmanim-demo-v4", TIMES = "https://raw.githubusercontent.com/cgr210/zmanim-ui/main/times/london.csv";
   var DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
   var shift = 0, busy = false, saveT = null, simT = [], simSeq = 0;
   function simDue() {                             // run simulated-clock timers that are due
@@ -67,9 +67,10 @@ var SIM = (function () {
   function unix() { return Math.floor(Date.now() / 1000) + shift; }
   function offset(t) { return -new Date(t * 1000).getTimezoneOffset() * 60; }
 
+  var GRP = JSON.stringify([["Home", "192.168.1.50", 3], ["Kitchen", "192.168.1.60", 3]]);   // two groups on this pretend site
   var defaults = [
     { ip: "192.168.1.50", mac: "CCBA97D223F0", id: "shelly1minig4-ccba97d223f0", name: "Shower Lights", out: false,
-      kv: { zmanim_peers: JSON.stringify(["192.168.1.51#a0b765aa1c20", "192.168.1.52#3c8a1fd09e44"]), zmanim_rules: "[[1,-2,0,0,1]]", zmanim_skip: "[1]" },
+      kv: { zmanim_peers: JSON.stringify(["192.168.1.51#a0b765aa1c20", "192.168.1.52#3c8a1fd09e44"]), zmanim_rules: "[[1,-2,0,0,1]]", zmanim_skip: "[1]", zmanim_groups: GRP },
       jobs: [
         { id: 1, enable: true, timespec: "0 0 5 * * SUN,MON,TUE,WED,THU,FRI", calls: [{ method: "Switch.Set", params: { id: 0, on: true } }] },
         { id: 3, enable: true, timespec: "0 0 11 * * SUN,MON,TUE,WED,THU", calls: [{ method: "Switch.Set", params: { id: 0, on: false } }] }] },
@@ -83,8 +84,11 @@ var SIM = (function () {
         { id: 2, enable: true, timespec: "0 0 18 * * *", calls: [{ method: "Switch.Set", params: { id: 2, on: true } }] },
         { id: 3, enable: true, timespec: "0 30 23 * * *", calls: [{ method: "Switch.Set", params: { id: 2, on: false } }] }] }
   ,
-    { ip: "192.168.1.60", mac: "D48AFC1E2B90", id: "shelly1g4-d48afc1e2b90", name: "Kitchen Urn", out: false, kv: {}, jobs: [] },
-    { ip: "192.168.1.61", mac: "8813BF4C0A12", id: "shellyplugsg3-8813bf4c0a12", name: "Porch Light", out: false, kv: {}, jobs: [], noscript: true }
+    { ip: "192.168.1.60", mac: "D48AFC1E2B90", id: "shelly1g4-d48afc1e2b90", name: "Kitchen Urn", out: false,
+      kv: { zmanim_groups: GRP, zmanim_peers: JSON.stringify(["192.168.1.70#5c013b44e1a8"]), zmanim_rules: "[[1,-20,1,0,1]]" }, jobs: [] },
+    { ip: "192.168.1.61", mac: "8813BF4C0A12", id: "shellyplugsg3-8813bf4c0a12", name: "Porch Light", out: false, kv: {}, jobs: [], noscript: true },
+    { ip: "192.168.1.70", mac: "5C013B44E1A8", id: "shelly1g4-5c013b44e1a8", name: "Kitchen Lights", out: true, kv: { zmanim_skip: "[1]" },
+      jobs: [{ id: 1, enable: true, timespec: "0 30 6 * * *", calls: [{ method: "Switch.Set", params: { id: 0, on: true } }] }] }
   ];
   var saved = load();
   if (saved) shift = saved.shift || 0;
@@ -200,14 +204,17 @@ var SIM = (function () {
     err(-114, "No handler for " + m);
   }
 
-  // the page's own fetch("/rpc") goes to the first device
+  // the page belongs to one device: the first, or ?host=<ip> (a group's main device)
+  var HOST = (function () { var m = /[?&]host=([\d.]+)/.exec(location.search), h = m && devs.filter(function (x) { return x.ip === m[1] && !x.noscript; })[0]; return h || devs[0]; })();
+  window.NM = HOST.name;
+  // the page's own fetch("/rpc") goes to that device
   var realFetch = window.fetch.bind(window);
   window.fetch = function (url, opt) {
     if (url !== "/rpc") return realFetch(url, opt);
     return new Promise(function (ok) {
       var q = JSON.parse(opt.body), res;
       setTimeout(function () {
-        try { res = { id: q.id, result: rpc(devs[0], q.method, q.params || {}, "http") }; }
+        try { res = { id: q.id, result: rpc(HOST, q.method, q.params || {}, "http") }; }
         catch (e) { res = { id: q.id, error: { code: e.code || -1, message: e.message } }; }
         // an unreachable address on a real network takes a while to fail; keep scans short here
         ok(new Response(JSON.stringify(res), { headers: { "Content-Type": "application/json" } }));

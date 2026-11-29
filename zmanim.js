@@ -86,9 +86,160 @@ function parsePeer(s) {
 }
 function peerStr(ip, mac, core, sw) { return ip + (mac ? "#" + mac + (core !== undefined ? "#" + core + "#" + (sw || 0) : "") : ""); }
 function main(d) { return !d.sub; }
+// ---- lists kept on a device over several keys: zmanim_peers, zmanim_peers_2, ... (a stored value holds at most 253 characters)
+function listKeys(base, pre) {
+  return kvMany(base, pre + "*").then(function (o) {
+    var re = new RegExp("^" + pre + "(_(\\d+))?$"), ks = Object.keys(o).filter(function (k) { return re.test(k); });
+    ks.sort(function (a, b) { return (+(re.exec(a)[2] || 1)) - (+(re.exec(b)[2] || 1)); });
+    return { keys: ks, o: o };
+  });
+}
+function listRead(base, pre) {                   // rejects if there's no list at all
+  return listKeys(base, pre).then(function (r) {
+    if (!r.keys.length) throw new Error("none");
+    var all = [];
+    r.keys.forEach(function (k) { try { all = all.concat(JSON.parse(r.o[k])); } catch (e) { } });
+    return all;
+  }, function () { return rpcAt(base, "KVS.Get", { key: pre }).then(function (r) { return JSON.parse(r.value); }); });
+}
+function listWrite(base, pre, arr) {
+  var parts = [[]];
+  arr.forEach(function (x) {
+    var cur = parts[parts.length - 1];
+    if (cur.length && JSON.stringify(cur.concat([x])).length > 250) parts.push([x]); else cur.push(x);
+  });
+  return listKeys(base, pre).then(function (r) { return r.keys; }, function () { return []; }).then(function (old) {
+    var p = Promise.resolve();
+    parts.forEach(function (pt, i) {
+      var k = i ? pre + "_" + (i + 1) : pre;
+      p = p.then(function () { return rpcAt(base, "KVS.Set", { key: k, value: JSON.stringify(pt) }); });
+    });
+    old.forEach(function (k) {                    // parts no longer needed
+      var n = k === pre ? 1 : +k.slice(pre.length + 1);
+      if (n > parts.length) p = p.then(function () { return rpcAt(base, "KVS.Delete", { key: k }).catch(function () {}); });
+    });
+    return p;
+  });
+}
 function savePeers() {
   var v = DEVS.filter(function (d) { return d.base && !d.sub; }).map(function (d) { return peerStr(d.ip, d.mac, d.core, d.sw); });
-  return rpcLocal("KVS.Set", { key: "zmanim_peers", value: JSON.stringify(v) });
+  return listWrite("", "zmanim_peers", v);
+}
+
+// ---- groups: several main devices on one site, each showing its own devices. The list of groups
+// [[name, ip, script id], ...] is kept the same on every main device (zmanim_groups).
+var GROUPS = [], MYIP = null;
+function gMine() { for (var i = 0; i < GROUPS.length; i++) if (GROUPS[i][1] === MYIP) return i; return -1; }
+function gGo(i) {
+  var g = GROUPS[i]; if (!g || i === gMine()) return;
+  if (window.SIM) location.href = location.pathname + "?host=" + g[1] + location.hash;
+  else location.href = "http://" + g[1] + "/script/" + g[2] + "/ui" + location.hash;
+}
+function gshow() {                               // the group switcher in the top bar
+  var me = gMine();
+  if (GROUPS.length > 1 && me >= 0) {
+    $("tbt").innerHTML = '<select id="grp" class="grp" aria-label="Group" onchange="gGo(+this.value)">' +
+      GROUPS.map(function (g, i) { return '<option value="' + i + '"' + (i === me ? " selected" : "") + ">" + esc(g[0]) + "</option>"; }).join("") + "</select>";
+  } else $("tbt").textContent = "Zmanim";
+  if ($("manage").open) glist();
+}
+function findScript(base) {                      // id of the zmanim script on a device (running, defines webCmd)
+  return rpcAt(base, "Script.List").then(function (r) {
+    var run = (r.scripts || []).filter(function (x) { return x.running; }), found = null;
+    return run.reduce(function (p, x) {
+      return p.then(function () {
+        if (found !== null) return;
+        return evalAt(base, x.id, "typeof webCmd").then(function (t) { if (t === "function") found = x.id; }).catch(function () {});
+      });
+    }, Promise.resolve()).then(function () { if (found === null) throw new Error("the zmanim script isn't running there"); return found; });
+  });
+}
+var GE = null;                                    // groups being edited: [{name, ip, self}]
+function glist() {
+  if (GE === null) {
+    GE = GROUPS.map(function (g) { return { name: g[0], ip: g[1], self: g[1] === MYIP }; });
+    if (!GE.some(function (g) { return g.self; })) GE.unshift({ name: DEVS[0].dname || "Main", ip: MYIP || "", self: true });
+  }
+  $("gvl").innerHTML = GE.map(function (g, i) {
+    return '<li class="dv"><input aria-label="Group name" placeholder="Group name" value="' + esc(g.name) + '" oninput="GE[' + i + '].name=this.value">' +
+      (g.self ? '<span class="dv-self">This device</span>' :
+        '<input aria-label="IP of its main device" placeholder="IP of its main device" inputmode="decimal" value="' + esc(g.ip) + '" oninput="GE[' + i + '].ip=this.value.trim()">' +
+        '<button onclick="GE.splice(' + i + ',1);glist()">Remove</button>') + "</li>";
+  }).join("");
+  $("gsave").hidden = !GE.length;
+}
+function gadd() { if (GE === null) glist(); GE.push({ name: "", ip: "", self: false }); glist(); }
+function gsave() {
+  var m = $("gmsg"), list = GE.filter(function (g) { return g.self || g.ip || g.name; }), bad = null;
+  list.forEach(function (g) {
+    if (!g.name.trim()) bad = "Every group needs a name";
+    else if (g.name.length > 30) bad = "Group names can be up to 30 characters";
+    else if (!g.self && !/^\d+\.\d+\.\d+\.\d+$/.test(g.ip)) bad = "Not a valid IP address: " + (g.ip || "(empty)");
+    else if (!g.self && (g.ip === MYIP || DEVS.some(function (d) { return d.ip === g.ip; }))) bad = g.ip + " is in this group's device list. A device belongs to one group: move it to that group or remove it here first.";
+  });
+  if (bad) { m.textContent = bad; return; }
+  m.textContent = "Checking the main devices";
+  var out = [], old = GROUPS.slice();
+  // every other main device must answer and run the zmanim script, before anything is written
+  list.reduce(function (p, g) {
+    return p.then(function () {
+      if (g.self) { out.push([g.name.trim(), MYIP, CORE]); return; }
+      return findScript("http://" + g.ip).then(function (id) { out.push([g.name.trim(), g.ip, id]); },
+        function (e) { throw new Error(g.name + " (" + g.ip + "): " + e.message); });
+    });
+  }, Promise.resolve()).then(function () {
+    m.textContent = "Saving on every main device";
+    var keep = out.length > 1 ? out : [];         // one group is no groups
+    var errs = [], p = Promise.resolve();
+    out.forEach(function (g) {
+      p = p.then(function () { return listWrite(g[1] === MYIP ? "" : "http://" + g[1], "zmanim_groups", keep).catch(function (e) { errs.push(g[0] + ": " + e.message); }); });
+    });
+    old.forEach(function (g) {                    // removed groups: their main device shows only its own devices again
+      if (out.some(function (x) { return x[1] === g[1]; })) return;
+      p = p.then(function () { return listWrite("http://" + g[1], "zmanim_groups", []).catch(function () {}); });
+    });
+    return p.then(function () {
+      GROUPS = keep; GE = null; gshow();
+      m.textContent = errs.length ? "Saved, except on " + errs.join("; ") : "Saved. " + (keep.length ? "Switch groups at the top of the page." : "No groups.");
+    });
+  }).catch(function (e) { m.textContent = "Not saved: " + e.message; });
+}
+function gall() {                                // every device on the site: [{base, core, sw, name}], this group first
+  var mine = DEVS.filter(function (d) { return d.core !== undefined && !d.dead && !d.sub; }), seen = {}, all = mine.slice();
+  mine.forEach(function (d) { seen[d.ip || MYIP] = 1; });
+  return GROUPS.reduce(function (p, g) {
+    if (g[1] === MYIP) return p;
+    return p.then(function () {
+      var base = "http://" + g[1];
+      if (!seen[g[1]]) { seen[g[1]] = 1; all.push({ base: base, ip: g[1], core: g[2], sw: 0, name: g[0] + " (main)" }); }
+      return listRead(base, "zmanim_peers").catch(function () { return []; }).then(function (ps) {
+        return ps.reduce(function (q, s2) {
+          var e = parsePeer(s2); if (seen[e.ip]) return q; seen[e.ip] = 1;
+          return q.then(function () {
+            var d = { base: "http://" + e.ip, ip: e.ip, core: e.core, sw: e.sw || 0, name: e.ip + " (" + g[0] + ")" };
+            if (d.core !== undefined) { all.push(d); return; }
+            return findScript(d.base).then(function (id) { d.core = id; all.push(d); }, function () { all.push(d); });
+          });
+        }, Promise.resolve());
+      });
+    });
+  }, Promise.resolve()).then(function () { return all; });
+}
+function dmove(i, gi) {                          // move a device to another group's list
+  var e = DE[i], g = GROUPS[gi]; if (!e || !g) return;
+  if (!confirm("Move " + (e.name || e.ip) + " to " + g[0] + "?")) { dlist(); return; }
+  var base = "http://" + g[1], k = DEVS.filter(function (x) { return !x.sub && x.base && x.mac && x.mac === e.mac; })[0];
+  var entry = k ? peerStr(k.ip, k.mac, k.core, k.sw) : e.ip + (e.mac ? "#" + e.mac : "");
+  $("dmsg").textContent = "Moving to " + g[0];
+  listRead(base, "zmanim_peers").catch(function () { return []; }).then(function (ps) {
+    var have = ps.some(function (s2) { var x = parsePeer(s2); return x.ip === e.ip || (e.mac && x.mac === e.mac); });
+    return have ? null : listWrite(base, "zmanim_peers", ps.concat([entry]));
+  }).then(function () {
+    DE.splice(i, 1);
+    var mine = DEVS.filter(function (d) { return d.base && !d.sub && !(e.mac ? d.mac === e.mac : d.ip === e.ip); }).map(function (d) { return peerStr(d.ip, d.mac, d.core, d.sw); });
+    return listWrite("", "zmanim_peers", mine);
+  }).then(function () { location.reload(); })
+    .catch(function (x) { $("dmsg").textContent = "Not moved: " + g[0] + " didn't answer (" + x.message + "). Nothing was changed."; dlist(); });
 }
 // check it is the expected device, then find its zmanim script (the running script that defines webCmd)
 function connect(d) {
@@ -789,7 +940,9 @@ function zsave() {
     .then(function (r) { return r.ok ? r.text() : ""; }, function () { return null; })
     .then(function (b) {
       if (b === "" || (b && b.indexOf("#zmanim v2") !== 0)) throw new Error("There's no times file for " + (L.name || L.id) + " on GitHub yet. If you've just added it, wait a minute and try again.");
-      var devs = DEVS.filter(function (d) { return d.core !== undefined && !d.dead && !d.sub; }), errs = [], ok = 0;
+      var errs = [], ok = 0;
+      m.textContent = GROUPS.length > 1 ? "Finding the devices in every group" : "Saving";
+      return gall().then(function (devs) {
       m.textContent = "Saving";
       return devs.reduce(function (p, d) {
         return p.then(function () {
@@ -798,11 +951,13 @@ function zsave() {
           if (cf && cf.old && F.hm === 0 && F.g < 42 && F.g !== 0) { errs.push(d.name + ": needs the latest script (v8.4) for " + GEO[F.g]); return; }
           var q = cf && cf.old ? "&h=" + (F.hm === 1 ? F.rt : F.g)                 // v8.2: minutes after sunset, 0 = 8.5 deg
                                : "&hm=" + F.hm + "&g=" + F.g + "&rt=" + F.rt + "&l=" + encodeURIComponent(L.id);
+          if (d.core === undefined) { errs.push(d.name + ": zmanim script not found"); return; }
           return core(d, "set=1&c=" + c + q + "&il=0&ps=1")
-            .then(function (s) { if (s.msg && !/^Saved/.test(s.msg)) errs.push((d.devName || d.name) + ": " + s.msg); else ok++; d.sum = s; },
+            .then(function (s) { if (s.msg && !/^Saved/.test(s.msg)) errs.push((d.devName || d.name) + ": " + s.msg); else ok++; if (DEVS.indexOf(d) >= 0) d.sum = s; },
                   function (e) { errs.push((d.devName || d.name) + ": " + e.message); });
         });
-      }, Promise.resolve()).then(function () {
+      }, Promise.resolve());
+      }).then(function () {
         ZDIRTY = false;
         m.textContent = (ok ? "Saved on " + ok + (ok === 1 ? " device" : " devices") + ". Times are being recalculated." : "") + (errs.length ? " Not saved on " + errs.join("; ") : "");
         zshow(); render(DEVS[0]);
@@ -1191,7 +1346,9 @@ function dlist() {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
       (e.self ? '<span class="dv-self">This device</span>' :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()">' +
-        '<button onclick="ddel(' + i + ')">Remove</button>') + "</li>" +
+        '<button onclick="ddel(' + i + ')">Remove</button>' +
+        (GROUPS.length > 1 && e.ip === e.oip && e.oip ? '<select class="dv-mv" aria-label="Move to another group" onchange="dmove(' + i + ',+this.value)"><option value="">Move to…</option>' +
+          GROUPS.map(function (g, gi) { return g[1] === MYIP ? "" : '<option value="' + gi + '">' + esc(g[0]) + "</option>"; }).join("") + "</select>" : "")) + "</li>" +
       (e.chs || []).map(function (c, k) {                 // outputs of a multi-relay device
         return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' + "</li>";
       }).join("");
@@ -1208,6 +1365,7 @@ function dfind() {
   var known = {};
   DE.forEach(function (e) { if (e.ip) known[e.ip] = 1; if (e.mac) known[e.mac.toLowerCase()] = 1; });
   DEVS.forEach(function (d) { if (d.mac) known[d.mac.toLowerCase()] = 1; });
+  GROUPS.forEach(function (g) { known[g[1]] = 1; });          // other groups' main devices
   FIND = { run: true, list: [], done: 0, total: 0 };
   $("dfbtn").textContent = "Stop search"; frender("Finding this device's network");
   myIp().then(function (me) {
@@ -1277,7 +1435,7 @@ function dsave() {
   if (bad) { $("dmsg").textContent = "Not a valid IP address: " + bad; return; }
   if (DE.some(function (e) { return e.name.length > 40 || (e.chs || []).some(function (c) { return c.name.length > 40; }); })) { $("dmsg").textContent = "Names can be up to 40 characters"; return; }
   $("dmsg").textContent = "Saving";
-  var errs = [], p = rpcLocal("KVS.Set", { key: "zmanim_peers", value: JSON.stringify(ips) });
+  var errs = [], p = listWrite("", "zmanim_peers", ips);
   DE.forEach(function (e) {
     if (e.name === e.orig) return;
     p = p.then(function () {
@@ -1304,7 +1462,7 @@ var BUSY0 = false;
 // ------------------------------------------------------------------ page
 document.getElementById("app").outerHTML =
 '<main>' +
-  '<div class="topbar" id="mainbar"><span class="tb-title">Zmanim</span><a class="tb-btn" href="#settings">Settings</a></div>' +
+  '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
   '<section aria-label="Devices"><div id="cards" class="cards"></div></section>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
@@ -1360,7 +1518,7 @@ document.getElementById("app").outerHTML =
   '<section id="setv" class="setv" hidden aria-label="Settings">' +
   '<div class="topbar"><a class="tb-btn tb-back" href="#">&larr; Back</a><span class="tb-title">Settings</span></div>' +
   '<details class="manage fold" id="zset"><summary>Zmanim settings <span class="sum-note" id="zsum"></span></summary>' +
-    '<p class="hint">For all devices. What each device does at candle lighting and havdalah is set in its own Schedules.</p>' +
+    '<p class="hint">For all devices, in every group on this site. What each device does at candle lighting and havdalah is set in its own Schedules.</p>' +
     '<label>Location<select id="zl" onchange="zchanged()"></select></label><p class="note" id="zlmsg"></p>' +
     '<label>Candle lighting, minutes before sunset<input type="number" id="zc" min="0" max="60" oninput="zchanged()"></label>' +
     '<label>Havdalah<select id="zhm" onchange="zhv();zchanged()"><option value="0">Geonim</option><option value="1">Rabbeinu Tam</option><option value="2">London (Kedassia luach)</option></select></label>' +
@@ -1402,12 +1560,18 @@ document.getElementById("app").outerHTML =
     '<div class="wk-bar"><button onclick="wk(-7)">&minus; week</button><input type="date" id="zwd" onchange="wk(0)" aria-label="Date in the week"><button onclick="wk(7)">+ week</button><button onclick="wkToday()">This week</button></div>' +
     '<div id="zwk" aria-live="polite"></div>' +
   '</details>' +
-  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();}"><summary>Manage devices</summary>' +
+  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();GE=null;glist();}"><summary>Manage devices</summary>' +
     '<p class="hint">The devices shown on this page. Names are saved on each device; a device with several outputs (Pro 4PM) also lists its outputs to name.</p>' +
     '<ul id="dvl" class="dvl"></ul>' +
     '<div class="row"><button onclick="dadd()">Add device</button><button id="dfbtn" onclick="dfind()">Find devices</button><button class="primary" onclick="dsave()">Save devices</button></div>' +
     '<div id="dfind" class="dfind" aria-live="polite"></div>' +
-    '<p class="note" id="dmsg" aria-live="polite"></p></details>' +
+    '<p class="note" id="dmsg" aria-live="polite"></p>' +
+    '<div class="grps"><h4>Groups on this site</h4>' +
+      '<p class="hint">For a bigger site: several main devices, each showing its own group of devices. Switch between groups at the top of the page. Zmanim settings are saved on every group.</p>' +
+      '<ul id="gvl" class="dvl"></ul>' +
+      '<div class="row"><button onclick="gadd()">Add group</button><button class="primary" id="gsave" onclick="gsave()">Save groups</button></div>' +
+      '<p class="note" id="gmsg" aria-live="polite"></p></div>' +
+    '</details>' +
   '</section>' +
 '</main>';
 // two pages in one: the devices (start) and #settings (zmanim settings, checks, manage devices)
@@ -1437,7 +1601,11 @@ zlocs(); loadLocs(); tokShow();
 BUSY0 = true;                                     // first load: no refresh rounds until it's done
 rpcLocal("Shelly.GetDeviceInfo").then(function (i) { DEVS[0].dname = i.name || ""; DEVS[0].name = i.name || i.id || DEVS[0].name; cards(); }).catch(function () {})
   .then(function () { return refreshDev(DEVS[0], true); })
-  .then(function () { return rpcLocal("KVS.Get", { key: "zmanim_peers" }).then(function (r) { return JSON.parse(r.value); }).catch(function () { return window.PEERS || []; }); })
+  .then(function () {                             // groups on this site (none on most sites)
+    return myIp().then(function (ip) { MYIP = ip; }).then(function () { return listRead("", "zmanim_groups"); })
+      .then(function (g) { GROUPS = Array.isArray(g) ? g : []; }, function () { GROUPS = []; }).then(gshow);
+  })
+  .then(function () { return listRead("", "zmanim_peers").catch(function () { return window.PEERS || []; }); })
   .then(function (ips) { var p = loadPeers(ips); if (!$("manage").open) { DE = null; dlist(); } return p; })
   .then(function () { if (!$("manage").open) { DE = null; dlist(); } })
   .then(function () { BUSY0 = false; }, function () { BUSY0 = false; });
