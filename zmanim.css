@@ -248,3 +248,21 @@ input[type=number] { width: 84px; }
 .grps { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 .grps h4 { font-size: 16px; margin: 0 0 4px; }
 .grp { font: 700 22px/1.2 var(--serif); background: transparent; border: 1.5px solid var(--line); border-radius: 10px; padding: 4px 8px; max-width: 60vw; }
+/* temperature control */
+.thst { margin-bottom: 8px; }
+.th-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.th-t { font: 700 40px/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.th-sp { color: var(--muted); }
+.th-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.th-chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 14px; color: var(--muted); }
+.th-chip.on { background: var(--flame); border-color: var(--flame); color: var(--flame-ink); font-weight: 700; }
+.th-chip.bad { border-color: #c2410c; color: #c2410c; font-weight: 700; }
+.th-fault { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1.5px solid #c2410c; color: #c2410c; }
+.th-fault button { margin-left: 8px; background: transparent; border: 1.5px solid #c2410c; color: #c2410c; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+#thbody h4 { margin: 14px 0 2px; font-size: 16px; }
+.th-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.th-add .days { width: 100%; }
+.th-u { color: var(--muted); }
+.th-del { background: transparent; border: 1.5px solid var(--line); border-radius: 10px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+.days label.on { background: var(--sky-low); border-color: var(--sky-low); color: #fff; }
+.th-add > button { padding: 10px 16px; border-radius: 10px; font-size: 16px; cursor: pointer; }

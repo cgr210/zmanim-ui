@@ -27,8 +27,9 @@ var CORE = 3, SW = 0, NM = "Shower Lights", PEERS = [];
     <button onclick="SIM.nextZman()">To next zman</button>
     <button onclick="SIM.wall()" title="Flips Shower Lights as if someone used the Shelly app">App switch</button>
     <button onclick="SIM.press()" title="A press of the push button wired to Shower Lights' input">Press button</button>
+    <button onclick="SIM.flow()" title="Stops or restarts the pool pump of Mikvah 1">Mikvah 1 flow</button>
     <button onclick="SIM.reset()">Reset demo</button>
-    <span class="sim-note" id="simNote">Pretend devices in two groups: Home (a Mini, a Pro 1 and a 4-relay Pro 4PM) and Kitchen (two Shelly 1); switch groups at the top of the page. They run the real zmanim script with the real times file. Changes are kept in this browser until you press Reset demo.</span>
+    <span class="sim-note" id="simNote">Pretend devices in two groups: Home (a Mini, a Pro 1, a 4-relay Pro 4PM and a Pro 2 heating two mikvah pools) and Kitchen (two Shelly 1); switch groups at the top of the page. They run the real zmanim script with the real times file. Changes are kept in this browser until you press Reset demo.</span>
   </div>
 </div>
 <main id="app">Loading the simulated devices</main>
@@ -36,11 +37,137 @@ var CORE = 3, SW = 0, NM = "Shower Lights", PEERS = [];
 <script type="text/plain" id="coreSrc">// ZMANIM v8.5 - upload to each Shelly (Run on startup ON). One script for 1-4 relays (Mini, Pro 1, Pro 4PM). Times: daily GitHub job (times/<location>.v2.csv); gh preset to cgr210/zmanim-ui
 let CFG={loc:"london",switchId:0,restoreOnBoot:true,refreshHrs:6,gh:"cgr210/zmanim-ui",peers:[],holy:{enabled:true,israel:false,candleMins:15,havMode:1,geo:0,rtMins:72,pauseSchedules:true}};let CH=[];for(let i=0;i<4;i++)if(Shelly.getComponentStatus("switch:"+i))CH.push(i);if(!CH.length)CH.push(CFG.switchId);function kk(base,ch){return ch===CH[0]?base:base+"_"+ch}function chOk(c){return c!==null&&has(CH,c)}let Q=[],inFlight=0,QMAX=3;function call(m,p,cb){Q.push([m,p,cb]);pump()}function run(c){inFlight++;Shelly.call(c[0],c[1],(function(r,e,msg){inFlight--;if(c[2])c[2](r,e,msg);pump()}))}function pump(){while(inFlight<QMAX&&Q.length){let c=Q[0],nq=[];for(let i=1;i<Q.length;i++)nq.push(Q[i]);Q=nq;run(c)}}let events=[];let lastT=0;let offsetSec=0;let made=0;let first=true;function num(s){let v=0;for(let i=0;i<s.length;i++)v=v*10+(s.charCodeAt(i)-48);return v}function pad(x){return x<10?"0"+x:""+x}function dfc(y,m,d){if(m<=2)y--;let era=Math.floor(y/400),yoe=y-era*400;let doy=Math.floor((153*(m+(m>2?-3:9))+2)/5)+d-1;let doe=yoe*365+Math.floor(yoe/4)-Math.floor(yoe/100)+doy;return era*146097+doe-719468}function ymd(z){z+=719468;let era=Math.floor(z/146097),doe=z-era*146097;let yoe=Math.floor((doe-Math.floor(doe/1460)+Math.floor(doe/36524)-Math.floor(doe/146096))/365);let y=yoe+era*400;let doy=doe-(365*yoe+Math.floor(yoe/4)-Math.floor(yoe/100));let mp=Math.floor((5*doy+2)/153);let d=doy-Math.floor((153*mp+2)/5)+1;let m=mp+(mp<10?3:-9);if(m<=2)y++;return y+"-"+pad(m)+"-"+pad(d)}function sortByT(a){for(let i=1;i<a.length;i++){let x=a[i],j=i-1;while(j>=0&&a[j].t>x.t){a[j+1]=a[j];j--}a[j+1]=x}}function has(arr,v){for(let i=0;i<arr.length;i++)if(arr[i]===v)return true;return false}function fmt(t){let s=t+offsetSec,d=Math.floor(s/86400),r=s-d*86400;return ymd(d)+" "+pad(Math.floor(r/3600))+":"+pad(Math.floor(r%3600/60))}function listEvents(){for(let i=0;i<events.length;i++)print(fmt(events[i].t)+"  "+actTxt(events[i].on)+(events[i].on===null?"    ":" #"+events[i].ch+" ")+events[i].why)}function actOf(a){return a==="on"?true:a==="off"?false:null}function actTxt(on){return on===null?"-- ":on?"ON ":"OFF"}function now(){let s=Shelly.getComponentStatus("sys");if(typeof s.utc_offset==="number")offsetSec=s.utc_offset;return s.unixtime}let HS={};let HIST_MAX=8;let KVS_MAX=250;function loadHist(i){if(i>=CH.length)return;let c=CH[i];HS[c]=[];call("KVS.Get",{key:kk("zmanim_hist",c)},(function(r,e){if(e===0&&r&&r.value){try{HS[c]=JSON.parse(r.value)}catch(x){}}loadHist(i+1)}))}loadHist(0);function dropOldest(c){let h=[],a=HS[c];for(let i=1;i<a.length;i++)h.push(a[i]);HS[c]=h}function why(h){let w=h[2];if(w===1)return"boot restore";return w?w:""}let selfT={};function setOut(c,on,reason){selfT[c]=now();call("Switch.Set",{id:c,on:on});print("Switch "+c+" -> "+(on?"ON":"OFF")+"  "+reason);logHist(c,on,reason)}function logHist(c,on,reason){if(!HS[c])HS[c]=[];HS[c].push([now(),on?1:0,reason.slice(0,40)]);while(HS[c].length>HIST_MAX)dropOldest(c);while(HS[c].length>1&&JSON.stringify(HS[c]).length>KVS_MAX)dropOldest(c);call("KVS.Set",{key:kk("zmanim_hist",c),value:JSON.stringify(HS[c])})}function tok(s){let p=[],cur="";for(let i=0;i<=s.length;i++){let ch=i<s.length?s.charAt(i):" ";if(ch===" "){if(cur.length)p.push(cur);cur=""}else cur+=ch}return p}Shelly.addStatusHandler((function(e){if(!e.component||e.component.indexOf("switch:")!==0||!e.delta||e.delta.output!==true&&e.delta.output!==false)return;let c=num(e.component.slice(7));if(!has(CH,c))return;let t=now();if(!t||t-(selfT[c]||0)<5)return;pressEnd(c);let on=e.delta.output,src=e.delta.source||"";call("Schedule.List",{},(function(r){let s=t+offsetSec,hh=Math.floor(s%86400/3600),mm=Math.floor(s%3600/60),label="";let jobs=r&&r.jobs||[];for(let i=0;i<jobs.length&&!label;i++){let p=tok(jobs[i].timespec||"");if(!jobs[i].enable||p.length<3||num(p[1])!==mm||num(p[2])!==hh)continue;let cl=jobs[i].calls&&jobs[i].calls[0];if(cl&&cl.params&&typeof cl.params.id==="number"&&cl.params.id!==c)continue;label="Schedule "+pad(hh)+":"+pad(mm)}logHist(c,on,label||"Manual"+(src?" ("+src+")":""))}))}));let PT={};function pressRule(s){if(!s)return null;let p=[],c=0;for(let i=0;i<5;i++){let q=s.indexOf(",",c);if(q<0)q=s.length;p.push(num(s.slice(c,q)));c=q+1}return p}function pressEnd(c){if(PT[c])Timer.clear(PT[c].h);PT[c]=null}function pressAct(c,on,mins,base,rs,why){pressEnd(c);setOut(c,on,why+(mins?" ("+mins+" min)":""));if(!mins)return;PT[c]={base:base,r:rs,h:Timer.set(mins*6e4,false,(function(){let p=PT[c];PT[c]=null;if(!p)return;call("KVS.Get",{key:kk("zmanim_ia",c)},(function(r,e){if((e===0&&r&&r.value||"")!==p.r)return;setOut(c,p.base,"Input timer ended")}))}))}}function onPress(c){let st=Shelly.getComponentStatus("switch:"+c),cur=!!(st&&st.output);if(!now()){pressEnd(c);setOut(c,!cur,"Input (clock not set)");return}call("KVS.Get",{key:kk("zmanim_in",c)},(function(r,e){let v=e===0&&r&&r.value||"";if(v.charAt(0)!=="1"){print("Input "+c+": off on the web page");return}if(v.charAt(2)==="1"&&holyNow){print("Input "+c+": not on Shabbos/Yom Tov");return}call("KVS.Get",{key:kk("zmanim_ia",c)},(function(r2,e2){let rs=e2===0&&r2&&r2.value||"",p=pressRule(rs),t=PT[c];if(!p){print("Input "+c+": not active now");return}if(t&&t.r===rs){if(p[2])pressAct(c,p[3]===1,p[4],t.base,rs,"Input, 2nd press");else print("Input "+c+": 2nd press does nothing")}else pressAct(c,p[0]===1,p[1],cur,rs,"Input")}))}))}Shelly.addEventHandler((function(e){if(!e||!e.component||e.component.indexOf("input:")!==0||!e.info||e.info.event!=="single_push")return;let c=num(e.component.slice(6));if(has(CH,c))onPress(c)}));Shelly.addStatusHandler((function(e){if(!e||!e.component||e.component.indexOf("input:")!==0||!e.delta||e.delta.state!==true&&e.delta.state!==false)return;let c=num(e.component.slice(6));if(has(CH,c))onPress(c)}));function zmIa(c,ia){pressEnd(c);call("KVS.Set",{key:kk("zmanim_ia",c),value:ia||""})}function status(){print(JSON.stringify(apiData()))}let DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];function fmtShort(t){let s=t+offsetSec,d=Math.floor(s/86400),r=s-d*86400,f=ymd(d);return DAYS[(d+4)%7]+" "+f.slice(8,10)+"/"+f.slice(5,7)+" "+pad(Math.floor(r/3600))+":"+pad(Math.floor(r%3600/60))}function apiData(c){let n=now(),st=Shelly.getComponentStatus("switch:"+c);let h=CFG.holy;let d={now:n?fmtShort(n):"clock not set",relay:!!(st&&st.output),next:[],hist:[],cfg:{c:h.candleMins,hm:h.havMode,g:h.geo,rt:h.rtMins,il:h.israel,ps:h.pauseSchedules,l:CFG.loc},paused:paused};d.ts=n;d.off=offsetSec;d.holy=false;d.made=made;d.ch=c;d.chs=[];d.v=85;for(let i=0;i<CH.length;i++){let k=Shelly.getComponentConfig("switch:"+CH[i]);d.chs.push([CH[i],k&&k.name||""])}for(let i=0;i<events.length;i++){if(events[i].on!==null&&events[i].ch!==c)continue;if(events[i].t>n)d.next.push([fmtShort(events[i].t),events[i].on,events[i].why,events[i].t,events[i].kind||0]);else if(events[i].kind)d.holy=events[i].kind===1}let hs=HS[c]||[];for(let i=hs.length-1;i>=0;i--)d.hist.push([fmtShort(hs[i][0]),hs[i][1]===1,why(hs[i]),hs[i][0]]);return d}function qv(q,k){let s="&"+q+"&",p=s.indexOf("&"+k+"=");if(p<0)return null;p+=k.length+2;return s.slice(p,s.indexOf("&",p))}function toInt(s){if(s===null||!s.length)return null;let neg=s.charAt(0)==="-",i=neg?1:0,v=0;if(i>=s.length)return null;for(;i<s.length;i++){let c=s.charCodeAt(i)-48;if(c<0||c>9)return null;v=v*10+c}return neg?-v:v}function applyCfg(o){let h=CFG.holy;h.candleMins=o.c;if(typeof o.hm==="number"){h.havMode=o.hm;h.geo=o.g;h.rtMins=o.rt}else if(typeof o.h==="number"){if(o.h>=72){h.havMode=1;h.geo=0;h.rtMins=o.h}else{h.havMode=0;h.geo=o.h>0?o.h:0}}h.israel=!!o.il;h.pauseSchedules=!!o.ps;if(typeof o.l==="string"&&o.l.length)CFG.loc=o.l}function locOk(s){if(s===null||!s.length||s.length>30)return false;for(let i=0;i<s.length;i++){let c=s.charCodeAt(i);if(!(c>=97&&c<=122||c>=48&&c<=57||c===45||c===95))return false}return true}function okGeo(g){return g===0||g===1||g===2||g===42||g===50||g===60}function setCfg(q){let o={c:toInt(qv(q,"c")),hm:toInt(qv(q,"hm")),g:toInt(qv(q,"g")),rt:toInt(qv(q,"rt")),il:toInt(qv(q,"il"))===1,ps:toInt(qv(q,"ps"))===1};if(o.hm===null){let hh=toInt(qv(q,"h"));if(hh===null)return"Havdalah setting missing";if(hh>=72){o.hm=1;o.g=0;o.rt=hh}else{o.hm=0;o.g=hh;o.rt=CFG.holy.rtMins}}if(o.c===null||o.c<0||o.c>60)return"Candle lighting must be 0-60";if(o.hm!==0&&o.hm!==1&&o.hm!==2)return"Havdalah must be Geonim, Rabbeinu Tam or London (Kedassia)";if(o.g===null||!okGeo(o.g))return"Geonim setting not valid";if(o.rt===null||o.rt<60||o.rt>120)return"Rabbeinu Tam must be 60-120 minutes";let l=qv(q,"l");if(l!==null){if(!locOk(l))return"Location name not valid";o.l=l}else o.l=CFG.loc;applyCfg(o);call("KVS.Set",{key:"zmanim_cfg",value:JSON.stringify(o)});schedRefresh(500);print("Settings saved: "+JSON.stringify(o));return"Saved - reloading times..."}function webCmd(q){let msg="",c=toInt(qv(q,"ch"));if(!chOk(c))c=CH[0];if(qv(q,"set")==="1")msg=setCfg(q);else if(q.indexOf("cmd=on")>=0)setOut(c,true,"Manual (web page)");else if(q.indexOf("cmd=off")>=0)setOut(c,false,"Manual (web page)");else if(q.indexOf("cmd=refresh")>=0)schedRefresh(100);else if(q.indexOf("cmd=clear")>=0){HS[c]=[];call("KVS.Set",{key:kk("zmanim_hist",c),value:"[]"})}let d=apiData(c);if(msg)d.msg=msg;return JSON.stringify(d)}function httpRaw(url,cb){Timer.set(20,false,(function(){call("HTTP.GET",{url:url,timeout:20},(function(res,err,msg){if(err!==0||!res||res.code!==200){print("HTTP fail: "+err+" "+msg);cb(null);return}let b=res.body;res=null;Timer.set(10,false,(function(){cb(b);b=null}))}))}))}let savedSched="";function saveSched(){let n=now(),start=0;for(let i=0;i<events.length;i++)if(events[i].t<=n)start=i;if(!events.length)return;let base=events[start].t,a=["v4",offsetSec,base];for(let i=start;i<events.length;i++){if(JSON.stringify(a).length+12>KVS_MAX)break;let e=events[i];a.push((e.t-base)*64+(e.on===null?0:e.ch)*16+(e.kind||0)*4+(e.on===null?2:e.on?1:0))}let str=JSON.stringify(a);if(str===savedSched)return;savedSched=str;call("KVS.Set",{key:"zmanim_sched",value:str})}let paused=[];call("KVS.Get",{key:"zmanim_paused"},(function(r,e){if(e===0&&r&&r.value){try{paused=JSON.parse(r.value)}catch(x){}}}));function savePaused(){call("KVS.Set",{key:"zmanim_paused",value:JSON.stringify(paused)})}let holyNow=false;function pauseSchedules(){call("KVS.Get",{key:"zmanim_skip"},(function(k,ke){let skip=[];if(ke===0&&k&&k.value){try{skip=JSON.parse(k.value)}catch(x){}}if(!skip.length)return;call("Schedule.List",{},(function(r,e){if(e!==0||!r||!r.jobs){print("Schedule.List failed");return}if(!holyNow)return;let ch=false;for(let i=0;i<r.jobs.length;i++){let j=r.jobs[i];if(!j.enable||!has(skip,j.id))continue;call("Schedule.Update",{id:j.id,enable:false});if(!has(paused,j.id))paused.push(j.id);print("Paused schedule "+j.id);ch=true}if(ch)savePaused()}))}))}function resumeSchedules(){if(!paused.length)return;for(let i=0;i<paused.length;i++){call("Schedule.Update",{id:paused[i],enable:true});print("Resumed schedule "+paused[i])}paused=[];savePaused()}function holyAction(kind){if(kind)holyNow=kind===1;if(kind===1)pauseSchedules();else if(kind===2)resumeSchedules()}function initRestore(){first=false;let n=now();for(let k=0;k<CH.length;k++){let last=null;for(let i=0;i<events.length;i++)if(events[i].t<=n&&events[i].on!==null&&events[i].ch===CH[k])last=events[i];if(CFG.restoreOnBoot&&last)setOut(CH[k],last.on,"Boot restore ("+last.why+")")}let lastHoly=null;for(let i=0;i<events.length;i++)if(events[i].t<=n&&events[i].kind)lastHoly=events[i];if(lastHoly)holyAction(lastHoly.kind);else resumeSchedules();lastT=n}let rTimer=null;function schedRefresh(ms){if(rTimer!==null)Timer.clear(rTimer);rTimer=Timer.set(ms,false,(function(){rTimer=null;refresh()}))}function retry(){if(first){call("KVS.Get",{key:"zmanim_sched"},(function(r,e){if(!first||e!==0||!r||!r.value)return;let list=[];try{let a=JSON.parse(r.value);let v4=a[0]==="v4";if(!v4&&a[0]!=="v3")return;offsetSec=a[1];for(let i=3;i<a.length;i++)list.push({t:a[2]+Math.floor(a[i]/(v4?64:16)),on:a[i]%4===2?null:a[i]%4===1,kind:Math.floor(a[i]/4)%4,ch:v4?Math.floor(a[i]/16)%4:CH[0],why:"cached schedule"})}catch(x){return}if(!list.length)return;events=list;savedSched=r.value;print("Hebcal unreachable - using cached schedule ("+events.length+" events):");listEvents();initRestore()}))}schedRefresh(3e5)}function r24(t){let s=t%60;return s<=24?t-s:t-s+60}function up60(t){let s=t%60;return s?t-s+60:t}function havTime(f){let h=CFG.holy,sun=f[1],g=h.geo;if(h.havMode===2){if(!f[2])return 0;let a=r24(sun+4380),b=up60(f[2]+480);return b>a?b:a}let gt=g>=42?sun+g*60:f[2+g];if(!gt)return 0;gt=r24(gt);if(h.havMode!==1)return gt;let rt=r24(sun+h.rtMins*60);return rt<gt+480?gt+480:rt}function refresh(){let t=now();if(!t){schedRefresh(1e4);return}let today=Math.floor((t+offsetSec)/86400);let list=[];let R={};function doRules(next,i){i=i||0;if(i>=CH.length){next();return}let c=CH[i];R[c]=[];call("KVS.Get",{key:kk("zmanim_rules",c)},(function(r,e){if(e===0&&r&&r.value){try{R[c]=JSON.parse(r.value)}catch(x){}}doRules(next,i+1)}))}function doHoly(next){let h=CFG.holy;if(!h.enabled){next();return}let url="https://raw.githubusercontent.com/"+CFG.gh+"/main/times/"+CFG.loc+".v2.csv";httpRaw(url,(function(b){if(!b||b.indexOf("#zmanim v2")!==0){print("Times file missing or invalid");retry();return}let p=b.indexOf("made="),lo=t-86400,hi=t+8*86400;made=num(b.slice(p+5,b.indexOf(",",p)));let pos=b.indexOf("\n")+1;while(pos>0&&pos<b.length){let e=b.indexOf("\n",pos);if(e<0)e=b.length;let f=[],c=pos;for(let k=0;k<9;k++){let q=b.indexOf(",",c);f.push(num(b.slice(c,q)));c=q+1}let memo=b.slice(c,e);pos=e+1;let type=f[0],mode=f[5],shab=f[6]===1,ytd=f[7]===1,firstN=f[8]===1;let t0=type===1&&mode===0?f[1]-f[1]%60-h.candleMins*60:havTime(f);if(!t0||t0<lo||t0>hi)continue;let name=type===2?"Havdalah":mode===0?"Candle lighting":"Yom Tov night";list.push({t:t0,on:null,why:name+(memo?" - "+memo:""),kind:type});for(let ci=0;ci<CH.length;ci++){let rules=R[CH[ci]];for(let k=0;k<rules.length;k++){let r=rules[k];if(r[0]!==type||!r[4])continue;if(r[3]===1&&!shab||r[3]===2&&!ytd||r[3]===3&&!firstN)continue;list.push({t:t0+r[1]*60,on:r[2]===1,kind:0,ch:CH[ci],ia:r[5]||"",why:name+(r[1]?(r[1]>0?" +":" ")+r[1]+"m":"")+(memo?" - "+memo:"")})}}}b=null;next()}))}doRules((function(){doHoly((function(){sortByT(list);events=list;print("Loaded "+events.length+" events:");listEvents();if(first)initRestore();saveSched();schedRefresh(CFG.refreshHrs*36e5)}))}))}let devName=function(){let d=Shelly.getDeviceInfo();return d&&(d.name||d.id)||"Zmanim relay"}();HTTPServer.registerEndpoint("ui",(function(req,res){let sl=CFG.gh.indexOf("/");let cdn="https://"+CFG.gh.slice(0,sl)+".github.io/"+CFG.gh.slice(sl+1)+"/zmanim.";let v="?v="+now();res.code=200;res.headers=[["Content-Type","text/html"],["Cache-Control","no-store"]];res.body='<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+'<title>Zmanim</title><link rel="stylesheet" href="'+cdn+"css"+v+'"></head><body><main id="app">Loading... (needs internet to load the page files from '+CFG.gh+")</main><script>var CORE="+Shelly.getCurrentScriptId()+",SW="+CH[0]+",NM="+JSON.stringify(devName)+",PEERS="+JSON.stringify(CFG.peers)+';<\/script><script src="'+cdn+"js"+v+'"><\/script></body></html>';res.send()}));function tick(){let t=now();if(!t||first)return;for(let i=0;i<events.length;i++){if(events[i].t>lastT&&events[i].t<=t){if(events[i].on!==null){setOut(events[i].ch,events[i].on,events[i].why);zmIa(events[i].ch,events[i].ia)}holyAction(events[i].kind)}}lastT=t}call("KVS.Get",{key:"zmanim_cfg"},(function(r,e){if(e===0&&r&&r.value){try{applyCfg(JSON.parse(r.value));print("Settings loaded: "+r.value)}catch(x){}}refresh()}));Timer.set(3e4,true,tick);
 </script>
+<script type="text/plain" id="thermoSrc">// THERMO v1.0 - temperature control (e.g. mikvah pools) for a Shelly Pro 1 / Pro 2 with the Pro Sensor Add-on.
+// A SECOND script next to the zmanim script: Scripts > Create script, paste, Save, Start, Run on startup ON.
+// One zone per relay. The relay calls for heat (zone valve / pump); the boiler and an independent
+// hard-wired high-limit thermostat stay in charge of safety.
+// Everything is set on the zmanim web page (device > Temperature tab) and kept in KVS on this Shelly:
+//   thermo_z<relay> = {"p":100,"o":101,"f":100,"h":5,"mx":450,"mh":6,"m":1}
+//       p  pool probe (temperature component id, add-on probes are 100..)   o  outlet probe or -1
+//       f  flow input (input component id) or -1      h  band x10 (on below set-point - band, off at set-point)
+//       mx outlet maximum x10                         mh heating hours before "heating too long" (0 = no limit)
+//       m  mode 1 = auto, 0 = off
+//   thermo_s<relay> = [[minute of day, days bitmask Sun=1 Mon=2 .. Sat=64, set-point x10], ...]
+// Faults "Outlet too hot" and "Heating too long" stay until reset on the page; the others clear by themselves.
+
+let CH = [];
+for (let i = 0; i < 4; i++) if (Shelly.getComponentStatus("switch:" + i)) CH.push(i);
+let Z = {};                                   // per relay: {c: settings, s: schedule, on, since, fault, ...}
+
+function load(i, done) {
+  if (i >= CH.length) { if (done) done(); return; }
+  let c = CH[i];
+  Shelly.call("KVS.Get", { key: "thermo_z" + c }, function (r, e) {
+    let z = Z[c] || { on: false, since: 0, fault: "" };
+    z.c = null;
+    if (!e && r && r.value) { try { z.c = JSON.parse(r.value); } catch (x) { } }
+    Shelly.call("KVS.Get", { key: "thermo_s" + c }, function (r2, e2) {
+      z.s = [];
+      if (!e2 && r2 && r2.value) { try { z.s = JSON.parse(r2.value); } catch (x) { } }
+      Z[c] = z;
+      load(i + 1, done);
+    });
+  });
+}
+
+// local time as minute of the week (Sunday 00:00 = 0)
+function lt() {
+  let s = Shelly.getComponentStatus("sys");
+  if (!s || !s.unixtime) return null;
+  let l = s.unixtime + (s.utc_offset || 0);
+  return { w: ((Math.floor(l / 86400) + 4) % 7) * 1440 + Math.floor((l % 86400) / 60), t: s.unixtime };
+}
+// set-point in force now (the last schedule entry that started, going round the week) and the next change
+function spNow(s, w) {
+  let sp = null, bw = -1, last = null, lw = -1, nx = null, nw = 99999, first = null, fw = 99999;
+  for (let i = 0; i < s.length; i++) {
+    let e = s[i];
+    for (let d = 0; d < 7; d++) {
+      if (!(e[1] & (1 << d))) continue;
+      let x = d * 1440 + e[0];
+      if (x <= w && x > bw) { bw = x; sp = e[2]; }
+      if (x > lw) { lw = x; last = e[2]; }
+      if (x > w && x < nw) { nw = x; nx = e[2]; }
+      if (x < fw) { fw = x; first = e[2]; }
+    }
+  }
+  return { sp: sp !== null ? sp : last, nx: nx !== null ? [nw - w, nx] : (first !== null ? [fw + 10080 - w, first] : null) };
+}
+function rd(id) {                             // temperature x10, or null
+  if (typeof id !== "number" || id < 0) return null;
+  let s = Shelly.getComponentStatus("temperature:" + id);
+  return s && typeof s.tC === "number" ? Math.round(s.tC * 10) : null;
+}
+function flow(id) {
+  if (typeof id !== "number" || id < 0) return true;
+  let s = Shelly.getComponentStatus("input:" + id);
+  return !!(s && s.state);
+}
+function relay(c, on, t) {
+  let z = Z[c];
+  if (z.on === on) return;
+  z.on = on; z.since = on ? t : 0;
+  Shelly.call("Switch.Set", { id: c, on: on });
+  print("Zone " + c + (on ? " heating ON" : " heating OFF"));
+}
+
+function step() {
+  let T = lt();
+  for (let i = 0; i < CH.length; i++) {
+    let c = CH[i], z = Z[c];
+    if (!z || !z.c) continue;
+    let k = z.c, sw = Shelly.getComponentStatus("switch:" + c);
+    if (sw && !!sw.output !== z.on) { z.on = !!sw.output; z.since = z.on && T ? T.t : 0; }   // switched by someone else
+    z.t = rd(k.p); z.o = rd(k.o); z.fl = flow(k.f);
+    let r = T ? spNow(z.s || [], T.w) : { sp: null, nx: null };
+    z.sp = r.sp; z.nx = r.nx;
+    let hasO = typeof k.o === "number" && k.o >= 0;
+    if (!z.fault && hasO && z.o !== null && z.o >= k.mx) z.fault = "Outlet too hot";
+    let why = z.fault;
+    if (!why) {
+      if (k.m === 0) why = "Off";
+      else if (!T) why = "Clock not set";
+      else if (z.sp === null) why = "No set-point";
+      else if (z.t === null) why = "Pool probe not reading";
+      else if (hasO && z.o === null) why = "Outlet probe not reading";
+      else if (!z.fl) why = "No flow";
+    }
+    z.why = why;
+    if (why) { relay(c, false, 0); continue; }
+    if (z.on) {
+      if (z.t >= z.sp) relay(c, false, 0);
+      else if (k.mh && T.t - z.since > k.mh * 3600) { z.fault = "Heating too long (" + k.mh + " h)"; z.why = z.fault; relay(c, false, 0); }
+    } else if (z.t <= z.sp - k.h) relay(c, true, T.t);
+  }
+}
+
+// called by the web page through Script.Eval - returns JSON text
+function thermoCmd(q) {
+  if (q === "reload") load(0, step);
+  else if (q.indexOf("reset=") === 0) { let c = JSON.parse(q.slice(6)); if (Z[c]) { Z[c].fault = ""; step(); } }
+  let T = lt(), out = { v: 1, z: [], sen: [], inp: [] };
+  for (let i = 0; i < CH.length; i++) {
+    let c = CH[i], z = Z[c];
+    if (!z || !z.c) continue;
+    out.z.push({ ch: c, t: z.t, o: z.o, sp: z.sp, nx: z.nx, on: z.on, fl: z.fl, why: z.why || "", f: z.fault || "",
+                 run: z.on && z.since && T ? T.t - z.since : 0 });
+  }
+  for (let id = 100; id < 110; id++) { let s = Shelly.getComponentStatus("temperature:" + id); if (s) out.sen.push([id, typeof s.tC === "number" ? s.tC : null]); }
+  for (let id = 0; id < 104; id++) {
+    if (id === 4) id = 100;
+    let s = Shelly.getComponentStatus("input:" + id); if (s) out.inp.push([id, s.state === true]);
+  }
+  return JSON.stringify(out);
+}
+
+load(0, step);
+Timer.set(10000, true, step);
+</script>
 <script>
 /* Simulator: two pretend Shellys running the real core script in the browser.
    The page code (zmanim.js) talks to "/rpc" exactly as on a real Shelly; fetch() is intercepted here. */
 var SIM = (function () {
-  var STORE = "zmanim-demo-v4", TIMES = "https://raw.githubusercontent.com/cgr210/zmanim-ui/main/times/london.csv";
+  var STORE = "zmanim-demo-v5", TIMES = "https://raw.githubusercontent.com/cgr210/zmanim-ui/main/times/london.csv";
   var DAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
   var shift = 0, busy = false, saveT = null, simT = [], simSeq = 0;
   function simDue() {                             // run simulated-clock timers that are due
@@ -60,7 +187,7 @@ var SIM = (function () {
   function saveNow() {
     saveT = null;
     (function () {
-      var s = { shift: shift, devs: devs.map(function (d) { return { kv: d.kv, jobs: d.jobs, outs: d.outs, name: d.name, chn: d.chn, inm: d.inm }; }) };
+      var s = { shift: shift, devs: devs.map(function (d) { return { kv: d.kv, jobs: d.jobs, outs: d.outs, name: d.name, chn: d.chn, inm: d.inm, temp: d.temp, inp: d.inp }; }) };
       try { localStorage.setItem(STORE, JSON.stringify(s)); } catch (e) {}
     })();
   }
@@ -70,7 +197,7 @@ var SIM = (function () {
   var GRP = JSON.stringify([["Home", "192.168.1.50", 3], ["Kitchen", "192.168.1.60", 3]]);   // two groups on this pretend site
   var defaults = [
     { ip: "192.168.1.50", mac: "CCBA97D223F0", id: "shelly1minig4-ccba97d223f0", name: "Shower Lights", out: false,
-      kv: { zmanim_peers: JSON.stringify(["192.168.1.51#a0b765aa1c20", "192.168.1.52#3c8a1fd09e44"]), zmanim_rules: "[[1,-2,0,0,1]]", zmanim_skip: "[1]", zmanim_groups: GRP },
+      kv: { zmanim_peers: JSON.stringify(["192.168.1.51#a0b765aa1c20", "192.168.1.52#3c8a1fd09e44", "192.168.1.53#a8032ab1c2d3#3#0"]), zmanim_rules: "[[1,-2,0,0,1]]", zmanim_skip: "[1]", zmanim_groups: GRP },
       jobs: [
         { id: 1, enable: true, timespec: "0 0 5 * * SUN,MON,TUE,WED,THU,FRI", calls: [{ method: "Switch.Set", params: { id: 0, on: true } }] },
         { id: 3, enable: true, timespec: "0 0 11 * * SUN,MON,TUE,WED,THU", calls: [{ method: "Switch.Set", params: { id: 0, on: false } }] }] },
@@ -88,7 +215,14 @@ var SIM = (function () {
       kv: { zmanim_groups: GRP, zmanim_peers: JSON.stringify(["192.168.1.70#5c013b44e1a8"]), zmanim_rules: "[[1,-20,1,0,1]]" }, jobs: [] },
     { ip: "192.168.1.61", mac: "8813BF4C0A12", id: "shellyplugsg3-8813bf4c0a12", name: "Porch Light", out: false, kv: {}, jobs: [], noscript: true },
     { ip: "192.168.1.70", mac: "5C013B44E1A8", id: "shelly1g4-5c013b44e1a8", name: "Kitchen Lights", out: true, kv: { zmanim_skip: "[1]" },
-      jobs: [{ id: 1, enable: true, timespec: "0 30 6 * * *", calls: [{ method: "Switch.Set", params: { id: 0, on: true } }] }] }
+      jobs: [{ id: 1, enable: true, timespec: "0 30 6 * * *", calls: [{ method: "Switch.Set", params: { id: 0, on: true } }] }] },
+    // Pro 2 + Pro Sensor Add-on heating two mikvah pools: probes temperature:100..103, flow inputs input:100/101
+    { ip: "192.168.1.53", mac: "A8032AB1C2D3", id: "shellypro2-a8032ab1c2d3", name: "Mikvah", outs: [false, false], chn: ["Mikvah 1", "Mikvah 2"], thermo: true,
+      temp: { 100: 29.5, 101: 29.8, 102: 27.5, 103: 27.8 }, inp: { 100: true, 101: true },
+      pool: [{ ch: 0, p: 100, o: 101, f: 100 }, { ch: 1, p: 102, o: 103, f: 101 }],
+      kv: { zmanim_skip: "[]",
+        thermo_z0: '{"p":100,"o":101,"f":100,"h":5,"mx":500,"mh":6,"m":1}', thermo_z1: '{"p":102,"o":103,"f":101,"h":5,"mx":500,"mh":6,"m":1}',
+        thermo_s0: "[[960,127,370],[1410,127,300]]", thermo_s1: "[[1020,127,365],[1380,127,280]]" }, jobs: [] }
   ];
   var saved = load();
   if (saved) shift = saved.shift || 0;
@@ -97,7 +231,8 @@ var SIM = (function () {
     var st = saved && saved.devs && saved.devs[i];
     var d = { ip: def.ip, mac: def.mac, id: def.id, noscript: !!def.noscript, name: st ? st.name : def.name,
       kv: st ? st.kv : JSON.parse(JSON.stringify(def.kv)), jobs: st ? st.jobs : JSON.parse(JSON.stringify(def.jobs)),
-      outs: st && st.outs ? st.outs : (def.outs || [def.out]).slice(), chn: (st && st.chn) || def.chn || [""], inm: (st && st.inm) || [], handlers: [], evh: [], timers: [], ev: null };
+      outs: st && st.outs ? st.outs : (def.outs || [def.out]).slice(), chn: (st && st.chn) || def.chn || [""], inm: (st && st.inm) || [], handlers: [], evh: [], timers: [], ev: null,
+      thermo: !!def.thermo, pool: def.pool || null, temp: (st && st.temp) || (def.temp ? JSON.parse(JSON.stringify(def.temp)) : null), inp: (st && st.inp) || (def.inp ? JSON.parse(JSON.stringify(def.inp)) : null) };
     boot(d, !!st);
     return d;
   });
@@ -108,6 +243,10 @@ var SIM = (function () {
       if (c === "sys") { var t = unix(); return { unixtime: t, utc_offset: offset(t) }; }
       var m = /^switch:(\d)$/.exec(c);
       if (m && +m[1] < d.outs.length) return { id: +m[1], output: d.outs[+m[1]] };
+      m = /^temperature:(\d+)$/.exec(c);
+      if (m && d.temp && m[1] in d.temp) return { id: +m[1], tC: d.temp[m[1]] };
+      m = /^input:(\d+)$/.exec(c);
+      if (m && d.inp && m[1] in d.inp) return { id: +m[1], state: d.inp[m[1]] };
       return null;
     }
     var api = {
@@ -146,6 +285,12 @@ var SIM = (function () {
     var make = new Function("Shelly", "Timer", "HTTPServer", "print", src + "\n;return function(__c){return eval(__c);};");
     d.ev = make(api.Shelly, api.Timer, api.HTTPServer, api.print);
     if (rebooted) d.ev("CFG.restoreOnBoot=false");   // a page reload isn't a power cut
+    if (d.thermo) {                                // second script: temperature control (script id 4)
+      var sh2 = {}; for (var k in api.Shelly) sh2[k] = api.Shelly[k];
+      sh2.getCurrentScriptId = function () { return 4; };
+      var make2 = new Function("Shelly", "Timer", "HTTPServer", "print", document.getElementById("thermoSrc").textContent + "\n;return function(__c){return eval(__c);};");
+      d.ev2 = make2(sh2, api.Timer, api.HTTPServer, function (x) { console.log("[" + d.name + " thermo] " + x); });
+    }
   }
 
   function setOut(d, id, on, source) {
@@ -187,8 +332,9 @@ var SIM = (function () {
         ["enable", "timespec", "calls"].forEach(function (k) { if (k in p) j[k] = p[k]; }); save(); return { rev: 1 };
       }
       case "Schedule.Delete": d.jobs = d.jobs.filter(function (x) { return x.id !== p.id; }); save(); return { rev: 1 };
-      case "Script.List": if (d.noscript) return { scripts: [] }; return { scripts: [{ id: 1, name: "other", enable: false, running: false }, { id: 3, name: "Zmanim core", enable: true, running: true }] };
+      case "Script.List": if (d.noscript) return { scripts: [] }; return { scripts: [{ id: 1, name: "other", enable: false, running: false }, { id: 3, name: "Zmanim core", enable: true, running: true }].concat(d.thermo ? [{ id: 4, name: "Pool heating", enable: true, running: true }] : []) };
       case "Script.Eval":
+        if (p.id === 4 && d.ev2) { var r2 = d.ev2(p.code); return { result: r2 === undefined ? "undefined" : r2 }; }
         if (p.id !== 3 || d.noscript) err(-105, "Script not running");
         var r = d.ev(p.code);
         return { result: r === undefined ? "undefined" : r };
@@ -242,7 +388,7 @@ var SIM = (function () {
   setInterval(function () {
     if (busy) return;
     var m = Math.floor(unix() / 60);
-    if (m > lastMin) { for (var k = lastMin + 1; k <= m; k++) runJobs(k * 60); lastMin = m; }
+    if (m > lastMin) { for (var k = lastMin + 1; k <= m; k++) { runJobs(k * 60); physics(); } lastMin = m; }
     simDue(); clock();
   }, 1000);
 
@@ -256,7 +402,7 @@ var SIM = (function () {
       if (shift >= end) { done(); return; }
       shift = Math.min(end, shift + 60);
       var m = Math.floor(unix() / 60);
-      for (var k = lastMin + 1; k <= m; k++) runJobs(k * 60);
+      for (var k = lastMin + 1; k <= m; k++) { runJobs(k * 60); physics(); }
       lastMin = m;
       devs.forEach(function (d) { d.timers.forEach(function (f) { try { f(); } catch (e) { console.error(e); } }); });
       simDue();
@@ -278,6 +424,19 @@ var SIM = (function () {
     if (best === null) { note("No upcoming zman found yet. Wait a moment for the times file to load."); return; }
     jump(best - t - 120);   // stop 2 minutes before it
   }
+  // pretend pools: heat up about 0.12 °C a minute while their relay calls for heat and water flows, cool slowly otherwise
+  function physics() {
+    devs.forEach(function (d) {
+      if (!d.pool || !d.temp) return;
+      d.pool.forEach(function (z) {
+        var on = d.outs[z.ch] && d.inp[z.f], t = d.temp[z.p];
+        t = on ? t + 0.12 : Math.max(15, t - 0.015);
+        d.temp[z.p] = Math.round(t * 100) / 100;
+        d.temp[z.o] = Math.round((on ? t + 5 : t + 0.3) * 100) / 100;
+      });
+    });
+  }
+  function flow() { var d = devs.filter(function (x) { return x.pool; })[0]; d.inp[100] = !d.inp[100]; save(); note("Mikvah 1 flow " + (d.inp[100] ? "restored." : "stopped (pool pump off).")); }
   function wall() { setOut(devs[0], 0, !devs[0].outs[0], "switch"); clock(); }
   function press() {                              // push button on Shower Lights' input (button type)
     var d = devs[0];
@@ -294,7 +453,7 @@ var SIM = (function () {
     document.getElementById("simTime").textContent = d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + (shift ? " (shifted)" : "");
   }
   clock();
-  return { jump: jump, nextZman: nextZman, wall: wall, press: press, reset: reset };
+  return { jump: jump, nextZman: nextZman, wall: wall, press: press, flow: flow, reset: reset };
 })();
 
 // load the real page files from this site
