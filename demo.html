@@ -59,6 +59,8 @@ let CFG={loc:"london",switchId:0,restoreOnBoot:true,refreshHrs:6,gh:"cgr210/zman
 //     Set on the page: repo, a token that can write to that repo only, and how many days to keep. Every day the
 //     files older than that are deleted, and every 30 days the branch's history is replaced by one commit holding
 //     only the files kept, so the repo doesn't grow. After a restart today's file is read back from GitHub.
+//     Several Shellys (other sites too) can share one repo: each writes under its own MAC address and only deletes its
+//     own old files. GitHub allows about 500 uploads an hour per account: roughly 20 pools at one upload every 5 minutes.
 
 let CH = [];
 for (let i = 0; i < 4; i++) if (Shelly.getComponentStatus("switch:" + i)) CH.push(i);
@@ -67,7 +69,7 @@ let ST = (typeof Script !== "undefined" && Script.storage) ? Script.storage : nu
 function sget(k) { if (!ST) return null; let v = ST.getItem(k); if (!v) return null; try { return JSON.parse(v); } catch (e) { return null; } }
 function sset(k, v) { if (!ST) return; if (v === null) ST.removeItem(k); else ST.setItem(k, JSON.stringify(v)); }
 let G = sget("gh");                           // GitHub: {r: "owner/repo", t: token, k: days to keep}
-let M = sget("m") || {};                      // od oldest day maybe on GitHub, sq day of the last history clear, dd day the daily jobs ran, pn commit waiting to become the branch
+let M = sget("m") || {};                      // od oldest day maybe on GitHub, sq day of the last history clear, dd day the daily jobs ran, pn commit waiting to become the branch, lk uploaded before
 let GS = { ok: 0, err: "" };
 let MAC = String(Shelly.getDeviceInfo().mac).toLowerCase();
 
@@ -209,7 +211,7 @@ function up(c, o, next, again) {
   let v = o.v, b = { message: "Pool " + (c + 1) + " " + ymd(o.dy), branch: "log", content: btoa(JSON.stringify({ v: 1, day: ymd(o.dy), p: o.s })) };
   if (o.sha) b.sha = o.sha;
   gh("PUT", fp(c, o.dy), b, function (code, j) {
-    if (code === 200 || code === 201) { o.sha = j && j.content ? j.content.sha : null; if (o.v === v) o.up = false; GS.ok = now(); next(); }
+    if (code === 200 || code === 201) { o.sha = j && j.content ? j.content.sha : null; if (o.v === v) o.up = false; GS.ok = now(); if (!M.lk) { M.lk = 1; sset("m", M); } next(); }
     else if ((code === 409 || code === 422) && !again) getDay(c, o, function () { up(c, o, next, true); });
     else if (code === 404 && !again) mkRef(function (ok) { if (ok) up(c, o, next, true); else next(); });
     else next();
@@ -222,7 +224,8 @@ function sync() {
   for (let i = 0; i < CH.length; i++) { let z = Z[CH[i]]; if (z && z.c && z.a) upz(CH[i], z); }
   qa(daily);
 }
-function mkRef(cb) {                          // (re)makes the log branch: from a new commit waiting, else from main
+function mkRef(cb) {                          // (re)makes the log branch: from a new commit waiting, else from main (first use only:
+                                              // with several Shellys on one repo the branch is briefly gone while one of them clears it)
   if (M.pn) {
     gh("POST", "git/refs", { ref: "refs/heads/log", sha: M.pn }, function (code) {
       if (code === 201 || code === 422) { M.pn = null; sset("m", M); }
@@ -230,6 +233,7 @@ function mkRef(cb) {                          // (re)makes the log branch: from 
     });
     return;
   }
+  if (M.lk) { GS.err = "The log branch is being remade (another Shelly is clearing the history): trying again in 5 minutes"; cb(false); return; }
   gh("GET", "git/ref/heads/main", null, function (code, j) {
     if (code !== 200 || !j || !j.object) { if (code === 404 || code === 409) GS.err = "The repo is empty: create it with a README"; cb(false); return; }
     gh("POST", "git/refs", { ref: "refs/heads/log", sha: j.object.sha }, function (code) { cb(code === 201); });
@@ -319,7 +323,7 @@ function thermoCmd(q) {
     if (!ST) return JSON.stringify({ err: "Update the Shelly's firmware (1.5 or later) to keep history on GitHub" });
     let n = JSON.parse(q.slice(3));
     if (!n.r) { G = null; sset("gh", null); GS.err = ""; }
-    else { G = { r: n.r, t: n.t || (G ? G.t : ""), k: n.k || 62 }; sset("gh", G); GS.err = ""; sync(); }
+    else { if (!G || G.r !== n.r) { M = {}; sset("m", M); } G = { r: n.r, t: n.t || (G ? G.t : ""), k: n.k || 62 }; sset("gh", G); GS.err = ""; sync(); }
   }
   let T = now(), out = { v: 3, z: [], sen: [], inp: [], st: !!ST,
     gh: G ? { r: G.r, k: G.k, p: MAC, ok: GS.ok, err: GS.err, q: Q.length, tok: !!G.t } : null };
