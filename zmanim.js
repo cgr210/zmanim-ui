@@ -847,7 +847,7 @@ function thRender() {
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
       var keepForm = TH && TH.d === d && $("thset").open;
       TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
-      thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGhForm(); else thGhStatus(); thChart(d);
+      thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGsForm(); else thGsStatus(); thChart(d);
       if (!a[1]) { $("thset").open = true; $("thst").innerHTML = '<p class="hint">Temperature control isn\'t set up on this output yet. Choose the probe below and press Save, then add set-points.</p>'; }
     }).catch(function (e) { $("thst").innerHTML = '<p class="empty">Not reachable just now (' + esc(e.message) + ")</p>"; });
 }
@@ -865,8 +865,8 @@ function thStatus() {
 }
 // Graph: pool temperature (line), set-point (dashed step), heating (shaded bands). One axis, °C.
 // 24 h: 5-minute points in the Shelly's memory; 7 days: hourly points kept on the Shelly;
-// 30 days / all kept: the daily files the Shelly uploads to GitHub, read with this browser's GitHub token.
-var THG = null, THR = "d", THF = {}, THA = {};
+// 30 days / all kept: the Google Sheet the Shelly sends its readings to (Apps Script zmanim_temperature_log.gs).
+var THG = null, THR = "d";
 var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 function thDec(s, start, step) {                 // packed points -> [{t: end of the step, v, sp, m}]
   var out = [];
@@ -877,84 +877,24 @@ function thDec(s, start, step) {                 // packed points -> [{t: end of
   }
   return out;
 }
-function thBucket(pts, size) {                   // 5-minute points -> steps of size seconds: average, last set-point, minutes heating
-  var by = {}, keys = [];
-  pts.forEach(function (p) {
-    var k = Math.ceil(p.t / size) * size, b = by[k];
-    if (!b) { b = by[k] = { t: k, n: 0, sum: 0, sp: null, m: 0 }; keys.push(k); }
-    if (p.v !== null) { b.n++; b.sum += p.v; }
-    if (p.sp !== null) b.sp = p.sp;
-    b.m += p.m;
-  });
-  return keys.map(function (k) { var b = by[k]; return { t: k, v: b.n ? Math.round(b.sum / b.n * 10) / 10 : null, sp: b.sp, m: b.m }; });
-}
 function thRange(r) {
   THR = r; THG = null;
   Array.prototype.forEach.call(document.querySelectorAll("#thrg button"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-r") === r ? "true" : "false"); });
   if (TH) thChart(TH.d);
 }
-function ghRaw(repo, path) {                     // a file on the log branch; null = not there
-  var t = tokGet() || (window.SIM ? "demo" : "");
-  return fetch("https://api.github.com/repos/" + repo + "/contents/" + path + "?ref=log", { cache: "no-store",
-    headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github.raw+json", "X-GitHub-Api-Version": "2022-11-28" } })
-    .then(function (r) {
-      if (r.status === 404) return null;
-      if (r.status === 401) throw new Error("GitHub didn't accept this browser's token");
-      if (!r.ok) throw new Error("GitHub said " + r.status);
-      return r.text();
+function shGet(g, q) {                          // the Google Sheet's web app -> JSON
+  return fetch(g.u + "?k=" + encodeURIComponent(g.k) + "&" + q, { cache: "no-store" })
+    .then(function (r) { return r.text(); }, function () { throw new Error("The Google Sheet isn't reachable (no internet?)."); })
+    .then(function (t) {
+      var j; try { j = JSON.parse(t); } catch (e) { throw new Error("The web app answered with a page, not data: deploy it with Who has access: Anyone."); }
+      if (!j.ok) throw new Error(j.err === "token" ? "The Google Sheet didn't accept the token." : "Google Sheet: " + j.err);
+      return j;
     });
-}
-function ghCan(repo) {                           // can this browser's token read the repo? (GitHub answers 404 when it can't)
-  if (THA[repo]) return THA[repo];
-  var t = tokGet() || (window.SIM ? "demo" : "");
-  if (!t) return Promise.reject(new Error("To see more than 7 days, this browser needs a GitHub token that can read " + repo + ": Settings, Add a location, GitHub token."));
-  return (THA[repo] = fetch("https://api.github.com/repos/" + repo, { cache: "no-store", headers: { "Authorization": "Bearer " + t, "Accept": "application/vnd.github+json" } })
-    .then(function (r) {
-      if (r.ok) return true;
-      delete THA[repo];
-      if (r.status === 401) throw new Error("GitHub didn't accept this browser's token.");
-      throw new Error("This browser's GitHub token can't read " + repo + ". Add the repo to the token on GitHub (Contents: Read).");
-    }, function (e) { delete THA[repo]; throw new Error("GitHub not reachable (" + e.message + ")."); }));
-}
-function thFiles(d, g, days, ch, td) {            // the day files, newest last; days before yesterday are kept in this browser
-  var list = [], done = 0;
-  for (var i = days - 1; i >= 0; i--) list.push(td - i);
-  function key(dy) { return g.r + "/" + g.p + "/" + ch + "/" + new Date(dy * 864e5).toISOString().slice(0, 10) + ".json"; }
-  function one(dy) {
-    var k = key(dy), old = dy < td - 1;
-    if (old && k in THF) return Promise.resolve(THF[k]);
-    if (old) { try { var c = localStorage.getItem("zmanim-th:" + k); if (c !== null) return Promise.resolve(THF[k] = c || null); } catch (e) { } }
-    return ghRaw(g.r, k.slice(g.r.length + 1)).then(function (txt) {
-      if (old) { THF[k] = txt; try { localStorage.setItem("zmanim-th:" + k, txt || ""); } catch (e) { } }
-      return txt;
-    });
-  }
-  var res = {}, at = 0;
-  function worker() {
-    if (at >= list.length) return Promise.resolve();
-    var dy = list[at++];
-    return one(dy).then(function (txt) {
-      res[dy] = txt; done++;
-      if (SEL === d && $("thch") && list.length > 8) $("thch").innerHTML = '<p class="empty">Reading from GitHub: ' + done + " of " + list.length + " days</p>";
-      return worker();
-    });
-  }
-  var w = []; for (var k = 0; k < 6; k++) w.push(worker());
-  return Promise.all(w).then(function () {
-    var pts = [];
-    list.forEach(function (dy) {
-      var f = null; try { f = res[dy] && JSON.parse(res[dy]); } catch (e) { }
-      var p = f && f.p ? thDec(f.p, dy * 86400, 300) : [];
-      if (!p.length) pts.push({ t: dy * 86400 + 300, v: null, sp: null, m: 0 });   // a missing day breaks the line
-      pts = pts.concat(p);
-    });
-    return pts;
-  });
 }
 function thChart(d) {
-  var r = THR, el = $("thch"), s = d.sum, g = TH && TH.d === d && TH.st ? TH.st.gh : null;
-  $("thhint").textContent = r === "d" ? "Every 5 minutes, kept in the Shelly's memory" + (g ? " (and on GitHub, so it comes back after a restart)." : ": starts again after a restart.") :
-    r === "w" ? "Hourly, kept on the Shelly over restarts." : g ? "From GitHub (" + g.r + "), shown in " + (r === "m" ? "2-hour" : g.k > 200 ? "12-hour" : "6-hour") + " steps." : "";
+  var r = THR, el = $("thch"), s = d.sum, g = TH && TH.d === d && TH.st ? TH.st.gs : null;
+  $("thhint").textContent = r === "d" ? "Every 5 minutes, kept in the Shelly's memory" + (g ? " (and in the Google Sheet, so it comes back after a restart)." : ": starts again after a restart.") :
+    r === "w" ? "Hourly, kept on the Shelly over restarts." : g ? "From the Google Sheet, in " + (r === "m" ? "2-hour" : g.r > 200 ? "12-hour" : "6-hour") + " steps." : "";
   $("thrg-m").hidden = $("thrg-a").hidden = !g;
   if ((r === "m" || r === "a") && !g) { thRange("d"); return; }
   if (r === "d" || r === "w") {
@@ -972,13 +912,13 @@ function thChart(d) {
     }).catch(function () { el.innerHTML = '<p class="empty">Graph not available (update the thermo script to v1.3).</p>'; THG = null; });
     return;
   }
-  if (THG && THG.r === r && THG.dv === d && Date.now() - THG.at < 300000) return;   // GitHub ranges: read again every 5 minutes
-  var days = r === "m" ? 30 : g.k, size = r === "m" ? 7200 : g.k > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000), td = Math.floor(T / 86400);
-  el.innerHTML = '<p class="empty">Reading from GitHub</p>';
-  ghCan(g.r).then(function () { return thFiles(d, g, days, d.sw, td); }).then(function (pts) {
+  if (THG && THG.r === r && THG.dv === d && Date.now() - THG.at < 300000) return;   // sheet ranges: read again every 5 minutes
+  var days = r === "m" ? 30 : g.r, size = r === "m" ? 7200 : g.r > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000);
+  var t1 = Math.ceil(T / size) * size, t0 = t1 - days * 86400;
+  el.innerHTML = '<p class="empty">Reading the Google Sheet</p>';
+  shGet(g, "a=r&d=" + g.p + "&c=" + d.sw + "&f=" + t0 + "&st=" + size).then(function (j) {
     if (SEL !== d || THR !== r) return;
-    var t1 = Math.ceil(T / size) * size;
-    thDraw(d, thBucket(pts.filter(function (p) { return p.t <= T; }), size), t1 - days * 86400, t1, size);
+    thDraw(d, j.pts.map(function (p) { return { t: p[0], v: p[1], sp: p[2], m: p[3] }; }), t0, t1, size);
     if (THG) { THG.r = r; THG.dv = d; THG.at = Date.now(); }
   }).catch(function (e) { if (SEL === d && THR === r) { el.innerHTML = '<p class="empty">' + esc(e.message) + "</p>"; THG = null; } });
 }
@@ -1047,37 +987,38 @@ function thHover(ev) {
   tip.hidden = false;
   var left = px / THG.W * box.width; tip.style.left = Math.max(0, Math.min(box.width - 170, left + 10)) + "px";
 }
-// GitHub upload settings (for the whole Shelly: every relay with temperature control)
-function thGhForm() {
-  var g = TH.st.gh, ok = TH.st.st !== false;
-  $("thgr").value = g ? g.r : ""; $("thgt").value = ""; $("thgk").value = String(g ? g.k : 62);
-  $("thgt").placeholder = g && g.tok ? "Saved (leave empty to keep it)" : "github_pat_...";
+// Google Sheet settings (for the whole Shelly: every pool on it)
+function thGsForm() {
+  var g = TH.st.gs, ok = TH.st.st !== false;
+  $("thgu").value = g ? g.u : ""; $("thgt").value = g ? g.k : ""; $("thgk").value = String(g ? g.r : 62);
   $("thgoff").hidden = !g; $("thgform").hidden = !ok;
-  thGhStatus();
+  thGsStatus();
 }
-function thGhStatus() {
-  var g = TH.st.gh, s = TH.d.sum, el = $("thghst");
-  if (TH.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history on GitHub."; return; }
+function thGsStatus() {
+  var g = TH.st.gs, s = TH.d.sum, el = $("thghst");
+  if (TH.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history in a Google Sheet."; return; }
   if (!g) { el.textContent = "Off. The graph shows up to 7 days from the Shelly itself."; return; }
-  el.textContent = g.err ? "Not uploading: " + g.err + ". It keeps the readings (up to 2 days) and tries again every 5 minutes." :
-    g.ok ? "Uploading to " + g.r + " every 5 minutes. Last upload " + dayLabel(g.ok, s ? s.ts : g.ok, s && s.off).toLowerCase() + " at " + hm(g.ok, s && s.off) + ". Keeps " + thKeep(g.k) + "." :
-    "Starting: the first upload is within 5 minutes.";
+  el.textContent = g.err ? "Not sending: " + g.err + ". The Shelly keeps the readings (up to 2 days) and tries again every 5 minutes." :
+    g.ok ? "Sending to the Google Sheet every 5 minutes. Last sent " + dayLabel(g.ok, s ? s.ts : g.ok, s && s.off).toLowerCase() + " at " + hm(g.ok, s && s.off) + ". Keeps " + thKeep(g.r) + "." :
+    "Starting: the first readings go within 5 minutes.";
 }
 function thKeep(k) { var o = $("thgk").querySelector('option[value="' + k + '"]'); return o ? o.textContent.toLowerCase() : k + " days"; }
-function thGhSave() {
-  var r = $("thgr").value.trim().replace(/^https:\/\/github\.com\//, "").replace(/\/$/, ""), t = $("thgt").value.trim(), k = +$("thgk").value, g = TH.st.gh;
-  if (!/^[\w.-]+\/[\w.-]+$/.test(r)) { $("thgmsg").textContent = "Repo is owner/name, e.g. cgr210/zmanim-data"; return; }
-  if (r === GH) { $("thgmsg").textContent = "Use a separate repo, not the one this page comes from"; return; }
-  if (!t && !(g && g.tok)) { $("thgmsg").textContent = "Paste the token for this Shelly"; return; }
-  if (t && !/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(t)) { $("thgmsg").textContent = "That doesn't look like a GitHub token (it starts with github_pat_)"; return; }
-  $("thgmsg").textContent = "Saving";
-  thCmd(TH.d, "gh=" + JSON.stringify({ r: r, t: t, k: k })).then(function (st) {
+function thGsSave() {
+  var u = $("thgu").value.trim(), k = $("thgt").value.trim(), r = +$("thgk").value;
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)) { $("thgmsg").textContent = "The Web app URL starts https://script.google.com/macros/s/ and ends /exec (not /u/1/, not /dev)"; return; }
+  if (!/^[\w-]{8,}$/.test(k)) { $("thgmsg").textContent = "The token is the word set as TOKEN in the Apps Script (at least 8 letters or digits)"; return; }
+  $("thgmsg").textContent = "Checking the sheet";
+  shGet({ u: u, k: k }, "a=day&d=test&c=0&s=0").then(function () {
+    $("thgmsg").textContent = "Saving";
+    return thCmd(TH.d, "gs=" + JSON.stringify({ u: u, k: k, r: r }));
+  }).then(function (st) {
     if (st.err) throw new Error(st.err);
-    TH.st = st; thGhForm(); $("thgmsg").textContent = "Saved. The Shelly uploads every 5 minutes; the status above shows how it goes.";
+    TH.st = st; thGsForm(); THG = null; thChart(TH.d);
+    $("thgmsg").textContent = "Saved. The Shelly sends its readings every 5 minutes; the line above shows how it goes.";
   }).catch(function (e) { $("thgmsg").textContent = "Not saved: " + e.message; });
 }
-function thGhOff() {
-  thCmd(TH.d, 'gh={"r":""}').then(function (st) { TH.st = st; thGhForm(); thRange(THR === "m" || THR === "a" ? "d" : THR); $("thgmsg").textContent = "Stopped. The files already on GitHub stay there."; })
+function thGsOff() {
+  thCmd(TH.d, 'gs={"u":""}').then(function (st) { TH.st = st; thGsForm(); thRange(THR === "m" || THR === "a" ? "d" : THR); $("thgmsg").textContent = "Stopped. The rows already in the sheet stay there."; })
     .catch(function (e) { $("thgmsg").textContent = "Failed: " + e.message; });
 }
 function thOpts(sel, list, none, cur, unit) {
@@ -1853,18 +1794,18 @@ document.getElementById("app").outerHTML =
           '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
           '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
           '<p class="hint">The relay only calls for heat. Keep an independent hard-wired high-limit thermostat on the heat exchanger.</p></details>' +
-        '<details class="sub" id="thgh"><summary>Long-term history on GitHub</summary>' +
+        '<details class="sub" id="thgh"><summary>Long-term history (Google Sheet)</summary>' +
           '<p class="hint" id="thghst" aria-live="polite"></p>' +
-          '<div id="thgform"><p class="hint">For this whole Shelly (every pool on it). It uploads a file per pool per day every 5 minutes to a private repo of yours, deletes files older than you keep, and clears the repo\'s history every 30 days so it stays small.</p>' +
-          '<label>Repo<input id="thgr" placeholder="cgr210/zmanim-data" autocomplete="off" spellcheck="false"></label>' +
-          '<label>Token for this Shelly<input type="password" id="thgt" autocomplete="off" spellcheck="false"></label>' +
+          '<div id="thgform"><p class="hint">For this whole Shelly (every pool on it). It sends a reading every 5 minutes to a Google Sheet of yours: a tab per pool, a row per reading. Rows older than you keep are deleted every day. Here you see 30 days and more.</p>' +
+          '<label>Web app URL<input id="thgu" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false"></label>' +
+          '<label>Token<input type="password" id="thgt" autocomplete="off" spellcheck="false"></label>' +
           '<label>Keep<select id="thgk"><option value="31">1 month</option><option value="62">2 months</option><option value="92">3 months</option><option value="183">6 months</option><option value="366">1 year</option><option value="731">2 years</option></select></label>' +
-          '<div class="row"><button class="primary" onclick="thGhSave()">Save</button><button id="thgoff" onclick="thGhOff()">Stop uploading</button></div>' +
-          '<details class="howto"><summary>Setting up the repo and the token</summary><ol>' +
-            '<li>On GitHub: <b>New repository</b>, name it e.g. <b>zmanim-data</b>, choose <b>Private</b>, tick <b>Add a README</b>, create.</li>' +
-            '<li>Settings, Developer settings, <b>Fine-grained tokens</b>, Generate new token. Repository access: <b>Only select repositories</b>, zmanim-data. Permissions: <b>Contents: Read and write</b>. Expiry: as long as GitHub allows; make a new one before it runs out.</li>' +
-            '<li>Paste it above and press Save. It stays on the Shelly and is never shown again. It can only write to that repo.</li>' +
-            '<li>To see 30 days and more here, this browser\'s own GitHub token (Settings, Add a location) needs <b>Contents: Read</b> on zmanim-data too.</li></ol></details></div>' +
+          '<div class="row"><button class="primary" onclick="thGsSave()">Save</button><button id="thgoff" onclick="thGsOff()">Stop sending</button></div>' +
+          '<details class="howto"><summary>Setting up the Google Sheet</summary><ol>' +
+            '<li>In Google Sheets make a new sheet, e.g. <b>Mikvah temperatures</b>. If you are signed in to several Google accounts, do this in a private window with only the one account.</li>' +
+            '<li><b>Extensions, Apps Script</b>. Replace everything in Code.gs with <a href="https://github.com/cgr210/zmanim-ui/blob/main/tools/zmanim_temperature_log.gs" target="_blank" rel="noopener">zmanim_temperature_log.gs</a>. Change <b>TOKEN</b> to a long random word of letters and digits. Save.</li>' +
+            '<li><b>Deploy, New deployment</b>, gear, <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy and allow access (Advanced, Go to ... (unsafe): it is your own script).</li>' +
+            '<li>Copy the <b>Web app URL</b> and paste it above with the token. Save.</li></ol></details></div>' +
           '<p class="note" id="thgmsg" aria-live="polite"></p></details>' +
       '</div><p class="note" id="thmsg" aria-live="polite"></p></div>' +
     '<div class="tabp" id="t-in" role="tabpanel" hidden>' + 
