@@ -510,8 +510,8 @@ function cards() {
       nx = null;
       upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip && e.sp !== tz.ss) { nx = e; return true; } });
       nowTxt = tz.t === null ? "" : c10(tz.t);
-      setTxt = tz.ov ? (tz.ov.u ? "Override " + c10(tz.ov.sp) + " until " + sinceTxt(tz.ov.u, s) : "Held at " + c10(tz.ov.sp) + " until you cancel") :
-        tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
+      setTxt = tz.ov ? (tz.ov.u ? "Override until " + sinceTxt(tz.ov.u, s) : "Held until you cancel") :   // the set-point itself is in the - / +
+        tz.sp !== null ? "On schedule" + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
       nextTxt = nx ? (tz.ov && !tz.ov.u ? "Schedules wait; next would be " : "Next: ") + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
       if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
     }
