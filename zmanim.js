@@ -509,13 +509,14 @@ function cards() {
       if (tz.ov && tz.ov.u && tz.ov.u <= s.ts) { tz.ov = null; tz.sp = tz.ss; }   // ended since the last reading
       nx = null;
       upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip && e.sp !== tz.ss) { nx = e; return true; } });
-      nowTxt = (tz.t === null ? "No reading" : c10(tz.t) + " now") + (tz.why ? "" : tz.on ? ", heating" : ", idle");
-      setTxt = tz.ov ? (tz.ov.u ? "Override " + c10(tz.ov.sp) + " until " + sinceTxt(tz.ov.u, s) : "Held at " + c10(tz.ov.sp) + " until you cancel") :
-        tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
+      nowTxt = tz.t === null ? "" : c10(tz.t);
+      setTxt = tz.ov ? (tz.ov.u ? "Override until " + sinceTxt(tz.ov.u, s) : "Held until you cancel") :   // the set-point itself is in the - / +
+        tz.sp !== null ? "On schedule" + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
       nextTxt = nx ? (tz.ov && !tz.ov.u ? "Schedules wait; next would be " : "Next: ") + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
       if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
     }
     var ready = s && d.core !== undefined && !d.dead;
+    if (tz) return tcard(d, i, tz, on, ready, setTxt, nextTxt, note);
     return '<article class="dev' + (on ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '">' +
       '<button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', schedules and details">' +
         '<span class="lamp" aria-hidden="true"></span>' +
@@ -525,19 +526,30 @@ function cards() {
           (nextTxt ? '<span class="dev-next">' + esc(nextTxt) + "</span>" : "") +
           (note ? '<span class="dev-note">' + esc(note) + "</span>" : "") + "</span>" +
       "</button>" +
-      (tz ? tctl(d, i, tz) : tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready)) +
+      tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready) +
     "</article>";
   }).join("");
 }
-// set-point - / + on a temperature card: a temporary override until the next scheduled change, Hold keeps it until cancelled
-function tctl(d, i, tz) {
+// a temperature card: name; the pool now with heating / idle and the set-point - / +; then the set-point, override and next change
+function tcard(d, i, tz, on, ready, setTxt, nextTxt, note) {
   var v = d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss;
-  return '<div class="dev-ctl"><div class="tstep" role="group" aria-label="Set-point for ' + esc(d.name) + '">' +
-      '<button class="tsb" onclick="tstep(' + i + ',-5)" aria-label="Lower the set-point">&minus;</button>' +
-      '<span class="tsv" aria-live="polite">' + c10(v) + "</span>" +
-      '<button class="tsb" onclick="tstep(' + i + ',5)" aria-label="Raise the set-point">+</button></div>' +
-    (tz.ov ? '<div class="tsx">' + (tz.ov.u ? '<button onclick="tov(' + i + ',\'hold\')">Hold</button>' : "") + '<button onclick="tov(' + i + ',\'cancel\')">Cancel</button></div>' : "") +
-    "</div>";
+  var acts = tz.ov ? ' <span class="tsx">' + (tz.ov.u ? '<button onclick="tov(' + i + ',\'hold\')">Hold</button>' : "") + '<button onclick="tov(' + i + ',\'cancel\')">Cancel</button></span>' : "";
+  return '<article class="dev dev-t' + (on ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '">' +
+    '<button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', schedules and details">' +
+      '<span class="lamp" aria-hidden="true"></span><span class="dev-name">' + esc(d.name) + "</span></button>" +
+    '<div class="dt-mid">' +
+      '<div class="dt-now"><span class="dt-temp">' + (tz.t === null ? "&ndash;" : esc(c10(tz.t))) + "</span>" +
+        '<span class="dt-state">' + (tz.t === null ? "no reading" : tz.why ? "now" : tz.on ? "now, heating" : "now, idle") + "</span></div>" +
+      '<div class="tstep" role="group" aria-label="Set-point for ' + esc(d.name) + '">' +
+        '<button class="tsb" onclick="tstep(' + i + ',-5)" aria-label="Lower the set-point">&minus;</button>' +
+        '<span class="tsv" aria-live="polite">' + esc(c10(v)) + "</span>" +
+        '<button class="tsb" onclick="tstep(' + i + ',5)" aria-label="Raise the set-point">+</button></div>' +
+    "</div>" +
+    '<div class="dt-lines">' +
+      (setTxt ? '<p class="dev-next">' + esc(setTxt) + acts + "</p>" : "") +
+      (nextTxt ? '<p class="dev-next">' + esc(nextTxt) + "</p>" : "") +
+      (note ? '<p class="dev-note">' + esc(note) + "</p>" : "") +
+    "</div></article>";
 }
 function tstep(i, dv) {
   var d = DEVS[i], tz = thZone(d); if (!tz) return;

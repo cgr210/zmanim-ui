@@ -300,12 +300,21 @@ input[type=number] { width: 84px; }
 .howto ol { padding-left: 20px; margin: 6px 0 0; }
 .howto li { margin: 5px 0; }
 .dev-now { color: var(--text); font-weight: 600; font-size: 17px; margin-top: 2px; font-variant-numeric: tabular-nums; }
-/* set-point - / + on temperature cards */
-.dev-ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
-.tstep { display: flex; align-items: center; gap: 4px; }
-.tsb { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--card); color: var(--text); font: 600 22px/1 var(--sans, inherit); cursor: pointer; }
+/* temperature cards: name, then the pool now and the set-point - / +, then the set-point lines */
+.dev-t { flex-direction: column; align-items: stretch; gap: 0; padding: 6px 16px 14px 6px; }
+.dev-t .dev-head { padding-bottom: 4px; }
+.dev-t .dev-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dt-mid { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 40px; }
+.dt-now { display: flex; flex-direction: column; }
+.dt-temp { font: 800 32px/1.1 var(--serif); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dt-state { color: var(--muted); font-size: 15px; }
+.dev-t.is-on .dt-state { color: #a15c00; font-weight: 600; }
+.dt-lines { padding-left: 40px; margin-top: 8px; }
+.dt-lines p { margin: 2px 0 0; }
+.tstep { display: flex; align-items: center; gap: 4px; flex: none; }
+.tsb { width: 44px; height: 44px; flex: none; border-radius: 50%; border: 1.5px solid var(--line); background: var(--card); color: var(--text); font-family: inherit; font-size: 26px; font-weight: 600; line-height: 1; padding: 0; cursor: pointer; }
 .tsb:hover { border-color: var(--off); }
 .tsb:focus-visible, .tsx button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.tsv { min-width: 74px; text-align: center; font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
-.tsx { display: flex; gap: 12px; }
-.tsx button { border: 0; background: none; padding: 2px 0; color: var(--sky-low); font: inherit; font-size: 14px; font-weight: 600; text-decoration: underline; cursor: pointer; }
+.tsv { min-width: 82px; text-align: center; font-weight: 700; font-size: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tsx { display: inline-flex; gap: 12px; margin-left: 8px; }
+.tsx button { border: 0; background: none; padding: 0; color: var(--sky-low); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
