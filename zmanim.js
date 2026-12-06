@@ -526,7 +526,7 @@ function pick(i) {
   ED = null; msg(""); if ($("cpbox")) cpclose();
   if (SEL) sreset();
   document.body.classList.toggle("sheet-open", !!SEL);
-  if (SEL) { tab("sch"); sform(); $("sform").hidden = true; }
+  if (SEL) { tab("sch"); sform(); $("sform").hidden = true; $("sadd").hidden = false; }
   cards(); details();
   if (SEL) { $("sheet-in").scrollTop = 0; $("det-close").focus(); refreshDev(d, true); thShow(d); }
 }
