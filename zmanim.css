@@ -248,3 +248,54 @@ input[type=number] { width: 84px; }
 .grps { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 .grps h4 { font-size: 16px; margin: 0 0 4px; }
 .grp { font: 700 22px/1.2 var(--serif); background: transparent; border: 1.5px solid var(--line); border-radius: 10px; padding: 4px 8px; max-width: 60vw; }
+/* temperature control */
+.thst { margin-bottom: 8px; }
+.th-now { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+.th-t { font: 700 40px/1.1 var(--serif); font-variant-numeric: tabular-nums; }
+.th-sp { color: var(--muted); }
+.th-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 4px; }
+.th-chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 14px; color: var(--muted); }
+.th-chip.on { background: var(--flame); border-color: var(--flame); color: var(--flame-ink); font-weight: 700; }
+.th-chip.bad { border-color: #c2410c; color: #c2410c; font-weight: 700; }
+.th-fault { margin-top: 8px; padding: 10px 12px; border-radius: 10px; border: 1.5px solid #c2410c; color: #c2410c; }
+.th-fault button { margin-left: 8px; background: transparent; border: 1.5px solid #c2410c; color: #c2410c; border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+#thbody h4 { margin: 14px 0 2px; font-size: 16px; }
+.th-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.th-add .days { width: 100%; }
+.th-u { color: var(--muted); }
+.th-del { background: transparent; border: 1.5px solid var(--line); border-radius: 10px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+.days label.on { background: var(--sky-low); border-color: var(--sky-low); color: #fff; }
+.th-add > button { padding: 10px 16px; border-radius: 10px; font-size: 16px; cursor: pointer; }
+/* temperature graph: pool line, dashed set-point (reference line), amber heating bands */
+:root { --c-temp: #2f6db5; }
+@media (prefers-color-scheme: dark) { :root { --c-temp: #5f93e0; } }
+.thch-wrap { margin: 10px 0 6px; }
+.thch-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.thch-head h4 { margin: 0; font-size: 16px; }
+.thch-key { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+.thch-key i { display: inline-block; width: 16px; height: 0; margin-left: 6px; }
+.thch-key .k-t { border-top: 2px solid var(--c-temp); }
+.thch-key .k-sp { border-top: 2px dashed var(--muted); }
+.thch-key .k-h { height: 10px; width: 12px; background: var(--flame); opacity: .6; border-radius: 2px; }
+.thch { position: relative; margin-top: 6px; }
+.thch svg { display: block; width: 100%; height: auto; }
+.thch .g { stroke: var(--line); stroke-width: 1; }
+.thch .ax { fill: var(--muted); font-size: 11px; font-family: var(--sans); }
+.thch .hb { fill: var(--flame); }
+.thch .lt { fill: none; stroke: var(--c-temp); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.thch .ls { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.thch .cx { stroke: var(--muted); stroke-width: 1; }
+.thch .dot { fill: var(--c-temp); stroke: var(--card); stroke-width: 2; }
+.thch .hit { fill: transparent; cursor: crosshair; }
+.thtip { position: absolute; top: 4px; min-width: 140px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 13px; box-shadow: 0 4px 14px rgba(0, 0, 0, .12); pointer-events: none; }
+/* graph period switch, GitHub history set-up */
+.seg { display: inline-flex; border: 1.5px solid var(--line); border-radius: 10px; overflow: hidden; }
+.seg button { background: transparent; border: 0; padding: 5px 11px; font: inherit; font-size: 14px; color: var(--muted); cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--sky-low); color: #fff; font-weight: 700; }
+.seg button:focus-visible { outline: 2px solid var(--c-temp); outline-offset: -2px; }
+.seg button[hidden] { display: none; }
+.howto { margin-top: 10px; }
+.howto summary { cursor: pointer; color: var(--muted); }
+.howto ol { padding-left: 20px; margin: 6px 0 0; }
+.howto li { margin: 5px 0; }
