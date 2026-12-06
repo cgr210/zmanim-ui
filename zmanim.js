@@ -846,7 +846,7 @@ function thShow(d) {
   thFind(d).then(function (id) {
     if (id === null) { d.thz = false; return; }
     if (SEL === d) $("tb-tmp").hidden = false;
-    return rpcAt(d.base, "KVS.Get", { key: "thermo_z" + d.sw }).then(function () { d.thz = true; }, function () { d.thz = false; })
+    return rpcAt(d.base, "KVS.Get", { key: "thermo_z" + d.sw }).then(function (r) { d.thz = true; try { d.thc = JSON.parse(r.value); } catch (e) { d.thc = null; } }, function () { d.thz = false; })
       .then(function () { if (SEL === d) { sform(); slist(); } });
   });
 }
@@ -1055,6 +1055,7 @@ function thForm() {
   var c = TH.cfg, st = TH.st;
   thOpts("thp", st.sen, null, c.p, true);
   $("thh").value = c.h / 10; $("thmh").value = c.mh; $("thm").value = String(c.m);
+  $("thlo").value = thLim(c).lo / 10; $("thhi").value = thLim(c).hi / 10;
 }
 function thSave(key, val) {
   var d = TH.d, v = JSON.stringify(val);
@@ -1064,14 +1065,16 @@ function thSave(key, val) {
     .then(function () { $("thmsg").textContent = "Saved"; setTimeout(thRender, 600); })
     .catch(function (e) { $("thmsg").textContent = "Not saved: " + e.message; });
 }
+function thLim(c) { return { lo: c && typeof c.lo === "number" ? c.lo : 50, hi: c && typeof c.hi === "number" ? c.hi : 450 }; }   // x10; 5-45 °C before v1.5.2
 function thSaveCfg() {
-  var h = Math.round(+$("thh").value * 10), mh = Math.round(+$("thmh").value);
+  var h = Math.round(+$("thh").value * 10), mh = Math.round(+$("thmh").value), lo = Math.round(+$("thlo").value * 10), hi = Math.round(+$("thhi").value * 10);
+  if (!($("thlo").value !== "" && $("thhi").value !== "" && lo >= 0 && hi <= 600 && lo < hi)) { $("thmsg").textContent = "Lowest and highest set-point: 0 to 60 °C, lowest below highest"; return; }
   if (!(h >= 1 && h <= 50)) { $("thmsg").textContent = "Band must be 0.1 to 5 °C"; return; }
   if (!(mh >= 0 && mh <= 48)) { $("thmsg").textContent = "Hours must be 0 to 48"; return; }
   if (+$("thp").value < 0 || $("thp").value === "") { $("thmsg").textContent = "Choose the pool probe"; return; }
-  TH.cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value };
+  TH.cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value, lo: lo, hi: hi };
   var was = TH.d.thz;
-  thSave("thermo_z" + TH.d.sw, TH.cfg).then(function () { TH.d.thz = true; if (!was) sform(); });
+  thSave("thermo_z" + TH.d.sw, TH.cfg).then(function () { TH.d.thz = true; TH.d.thc = TH.cfg; sform(); });
 }
 function thReset() { thCmd(TH.d, "reset=" + TH.d.sw).then(function () { thRender(); }); }
 setInterval(function () { if (SEL && TAB === "tmp" && !document.hidden) thRender(); }, 10000);
@@ -1082,6 +1085,7 @@ function sform() {
   Array.prototype.forEach.call($("sac").options, function (o) { o.hidden = tz ? o.value !== "sp" : o.value === "sp"; });
   if (tz) $("sac").value = "sp"; else if ($("sac").value === "sp") $("sac").value = "on";
   $("sact").hidden = $("sacu").hidden = $("sac").value !== "sp";
+  if (SEL && SEL.thz) { var lm = thLim(SEL.thc); $("sact").min = lm.lo / 10; $("sact").max = lm.hi / 10; }
   ishow();
   $("fx").hidden = tg > 0; $("zm").hidden = tg === 0;
   $("smn").hidden = $("sof").value === "0";
@@ -1115,7 +1119,8 @@ function done() { sclose(); msg("Saved"); }
 function ssave() {
   var d = SEL, tg = +$("stg").value, on = $("sac").value === "on", ia = iread(), spa = $("sac").value === "sp", spv = Math.round(+$("sact").value * 10);
   if (ia === false) return;
-  if (spa && !(spv >= 50 && spv <= 450)) { msg("Temperature must be 5 to 45 °C"); return; }
+  var lim = thLim(d.thc);
+  if (spa && !(spv >= lim.lo && spv <= lim.hi)) { msg("Temperature must be " + lim.lo / 10 + " to " + lim.hi / 10 + " °C (change the limits in Temperature, Probe and settings)"); return; }
   if (tg > 0) {
     var sg = +$("sof").value, mn = Math.round(+$("smn").value);
     if (sg !== 0 && !(mn >= 1 && mn <= 180)) { msg("Minutes must be between 1 and 180"); return; }
@@ -1813,7 +1818,9 @@ document.getElementById("app").outerHTML =
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
         '<details class="sub" id="thset"><summary>Probe and settings</summary>' +
           '<label>Pool probe<select id="thp"></select></label>' +
-          '<label>Band, &deg;C (heats below set-point minus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
+          '<label>Band &plusmn; &deg;C (heats below set-point minus this, stops at set-point plus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
+          '<label>Lowest set-point allowed, &deg;C<input type="number" id="thlo" min="0" max="60" step="0.5"></label>' +
+          '<label>Highest set-point allowed, &deg;C<input type="number" id="thhi" min="0" max="60" step="0.5"></label>' +
           '<label>Heating too long after, hours (0 = no limit)<input type="number" id="thmh" min="0" max="48" step="1"></label>' +
           '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
           '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
