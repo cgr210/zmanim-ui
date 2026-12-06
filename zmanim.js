@@ -504,11 +504,15 @@ function cards() {
     var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
     if (s) upcoming(d).some(function (e) { if ((e.on !== null || e.sp !== undefined) && !e.skip) { nx = e; return true; } });
     var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + atTxt(nx.t, s) : "Nothing scheduled this week";
-    if (tz) {                                     // temperature control: the pool now, its set-point and since when, the next change
+    if (tz) {                                     // temperature control: the pool now, its set-point (or override), the next real change
       on = tz.on;
-      nowTxt = tz.t === null ? "No reading" : c10(tz.t) + " now";
-      setTxt = tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
-      nextTxt = nx && nx.sp !== undefined ? "Next: " + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
+      if (tz.ov && tz.ov.u && tz.ov.u <= s.ts) { tz.ov = null; tz.sp = tz.ss; }   // ended since the last reading
+      nx = null;
+      upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip && e.sp !== tz.ss) { nx = e; return true; } });
+      nowTxt = (tz.t === null ? "No reading" : c10(tz.t) + " now") + (tz.why ? "" : tz.on ? ", heating" : ", idle");
+      setTxt = tz.ov ? (tz.ov.u ? "Override " + c10(tz.ov.sp) + " until " + sinceTxt(tz.ov.u, s) : "Held at " + c10(tz.ov.sp) + " until you cancel") :
+        tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
+      nextTxt = nx ? (tz.ov && !tz.ov.u ? "Schedules wait; next would be " : "Next: ") + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
       if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
     }
     var ready = s && d.core !== undefined && !d.dead;
@@ -521,9 +525,41 @@ function cards() {
           (nextTxt ? '<span class="dev-next">' + esc(nextTxt) + "</span>" : "") +
           (note ? '<span class="dev-note">' + esc(note) + "</span>" : "") + "</span>" +
       "</button>" +
-      tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready, false, tz ? ["Heating", "Idle"] : null) +
+      (tz ? tctl(d, i, tz) : tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready)) +
     "</article>";
   }).join("");
+}
+// set-point - / + on a temperature card: a temporary override until the next scheduled change, Hold keeps it until cancelled
+function tctl(d, i, tz) {
+  var v = d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss;
+  return '<div class="dev-ctl"><div class="tstep" role="group" aria-label="Set-point for ' + esc(d.name) + '">' +
+      '<button class="tsb" onclick="tstep(' + i + ',-5)" aria-label="Lower the set-point">&minus;</button>' +
+      '<span class="tsv" aria-live="polite">' + c10(v) + "</span>" +
+      '<button class="tsb" onclick="tstep(' + i + ',5)" aria-label="Raise the set-point">+</button></div>' +
+    (tz.ov ? '<div class="tsx">' + (tz.ov.u ? '<button onclick="tov(' + i + ',\'hold\')">Hold</button>' : "") + '<button onclick="tov(' + i + ',\'cancel\')">Cancel</button></div>' : "") +
+    "</div>";
+}
+function tstep(i, dv) {
+  var d = DEVS[i], tz = thZone(d); if (!tz) return;
+  var lo = typeof tz.lo === "number" ? tz.lo : 50, hi = typeof tz.hi === "number" ? tz.hi : 450;
+  var v = (d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss !== null ? tz.ss : 300) + dv;
+  d.ovp = Math.max(lo, Math.min(hi, Math.round(v / 5) * 5));
+  cards();
+  clearTimeout(d.ovt);
+  d.ovt = setTimeout(function () { tov(i, "set"); }, 1500);   // a moment after the last press: one change
+}
+function tov(i, what) {
+  var d = DEVS[i], tz = thZone(d), s = d.sum, q; if (!tz || !s) return;
+  if (what === "cancel") q = { ch: d.sw, x: 1 };
+  else if (what === "hold") q = { ch: d.sw, sp: tz.ov.sp, u: 0 };
+  else {
+    var nx = null;                                  // until the next scheduled set-point; a hold stays a hold
+    upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip) { nx = e; return true; } });
+    q = { ch: d.sw, sp: d.ovp, u: tz.ov && !tz.ov.u ? 0 : nx ? nx.t : 0 };
+  }
+  thCmd(d, "ov=" + JSON.stringify(q)).then(function (st) {
+    THS[d.base || ""] = { st: st, at: Date.now() }; d.ovp = undefined; cards();
+  }).catch(function (e) { d.ovp = undefined; d.err = "Couldn't change the set-point (" + e.message + ")"; cards(); });
 }
 function tgl(on, act, label, off, bare, words) {  // on/off switch; bare = no On/Off word (schedule rows, where On/Off is the action); words = [on, off] instead of On/Off
   return '<button class="tgl' + (on ? " is-on" : "") + '" role="switch" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' +

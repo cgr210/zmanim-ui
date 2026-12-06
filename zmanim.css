@@ -300,3 +300,12 @@ input[type=number] { width: 84px; }
 .howto ol { padding-left: 20px; margin: 6px 0 0; }
 .howto li { margin: 5px 0; }
 .dev-now { color: var(--text); font-weight: 600; font-size: 17px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+/* set-point - / + on temperature cards */
+.dev-ctl { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex: none; }
+.tstep { display: flex; align-items: center; gap: 4px; }
+.tsb { width: 38px; height: 38px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--card); color: var(--text); font: 600 22px/1 var(--sans, inherit); cursor: pointer; }
+.tsb:hover { border-color: var(--off); }
+.tsb:focus-visible, .tsx button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.tsv { min-width: 74px; text-align: center; font-weight: 700; font-size: 17px; font-variant-numeric: tabular-nums; }
+.tsx { display: flex; gap: 12px; }
+.tsx button { border: 0; background: none; padding: 2px 0; color: var(--sky-low); font: inherit; font-size: 14px; font-weight: 600; text-decoration: underline; cursor: pointer; }
