@@ -415,6 +415,7 @@ function refreshDev(d, withSchedules) {
   if (d.core === undefined) return Promise.resolve();
   return core(d, "")
     .then(function (s) { d.sum = s; d.err = null; chNames(d); render(d); return chExpand(d, s); })
+    .then(function () { return thCard(d); })
     .then(function () { if (withSchedules) return loadSchedules(d).then(function () { render(d); }, function () {}); })
     .catch(function (e) { d.err = "Not reachable just now (" + e.message + ")"; cards(); });
 }
@@ -493,26 +494,76 @@ function hero() {
     (b ? '<p class="hero-then">Then ' + name(b).toLowerCase() + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
 }
 
+function atTxt(t, s) { return (/^(Today|Tomorrow)$/.test(dayLabel(t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(t, s.ts, s.off)) + " at " + hm(t, s.off); }
+function sinceTxt(t, s) {                         // "today 16:00", "yesterday 23:30", "Friday 13:38", "Fri 23/10 13:38"
+  var a = Math.floor((t + O(t, s.off)) / 86400), b = Math.floor((s.ts + O(s.ts, s.off)) / 86400), dd = local(t, s.off);
+  return (a === b ? "today" : a === b - 1 ? "yesterday" : b - a < 7 ? DL[dd.getUTCDay()] : DN[dd.getUTCDay()] + " " + dd.getUTCDate() + "/" + (dd.getUTCMonth() + 1)) + " " + hm(t, s.off);
+}
 function cards() {
   $("cards").innerHTML = DEVS.map(function (d, i) {
-    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null;
+    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
     if (s) upcoming(d).some(function (e) { if ((e.on !== null || e.sp !== undefined) && !e.skip) { nx = e; return true; } });
-    var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(nx.t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(nx.t, s.ts, s.off)) + " at " + hm(nx.t, s.off) : "Nothing scheduled this week";
+    var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + atTxt(nx.t, s) : "Nothing scheduled this week";
+    if (tz) {                                     // temperature control: the pool now, its set-point (or override), the next real change
+      on = tz.on;
+      if (tz.ov && tz.ov.u && tz.ov.u <= s.ts) { tz.ov = null; tz.sp = tz.ss; }   // ended since the last reading
+      nx = null;
+      upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip && e.sp !== tz.ss) { nx = e; return true; } });
+      nowTxt = (tz.t === null ? "No reading" : c10(tz.t) + " now") + (tz.why ? "" : tz.on ? ", heating" : ", idle");
+      setTxt = tz.ov ? (tz.ov.u ? "Override " + c10(tz.ov.sp) + " until " + sinceTxt(tz.ov.u, s) : "Held at " + c10(tz.ov.sp) + " until you cancel") :
+        tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
+      nextTxt = nx ? (tz.ov && !tz.ov.u ? "Schedules wait; next would be " : "Next: ") + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
+      if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
+    }
     var ready = s && d.core !== undefined && !d.dead;
     return '<article class="dev' + (on ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '">' +
       '<button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', schedules and details">' +
         '<span class="lamp" aria-hidden="true"></span>' +
         '<span class="dev-txt"><span class="dev-name">' + esc(d.name) + "</span>" +
+          (nowTxt ? '<span class="dev-now">' + esc(nowTxt) + "</span>" : "") +
+          (setTxt ? '<span class="dev-next">' + esc(setTxt) + "</span>" : "") +
           (nextTxt ? '<span class="dev-next">' + esc(nextTxt) + "</span>" : "") +
           (note ? '<span class="dev-note">' + esc(note) + "</span>" : "") + "</span>" +
       "</button>" +
-      tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready) +
+      (tz ? tctl(d, i, tz) : tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready)) +
     "</article>";
   }).join("");
 }
-function tgl(on, act, label, off, bare) {         // on/off switch; bare = no On/Off word (schedule rows, where On/Off is the action)
+// set-point - / + on a temperature card: a temporary override until the next scheduled change, Hold keeps it until cancelled
+function tctl(d, i, tz) {
+  var v = d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss;
+  return '<div class="dev-ctl"><div class="tstep" role="group" aria-label="Set-point for ' + esc(d.name) + '">' +
+      '<button class="tsb" onclick="tstep(' + i + ',-5)" aria-label="Lower the set-point">&minus;</button>' +
+      '<span class="tsv" aria-live="polite">' + c10(v) + "</span>" +
+      '<button class="tsb" onclick="tstep(' + i + ',5)" aria-label="Raise the set-point">+</button></div>' +
+    (tz.ov ? '<div class="tsx">' + (tz.ov.u ? '<button onclick="tov(' + i + ',\'hold\')">Hold</button>' : "") + '<button onclick="tov(' + i + ',\'cancel\')">Cancel</button></div>' : "") +
+    "</div>";
+}
+function tstep(i, dv) {
+  var d = DEVS[i], tz = thZone(d); if (!tz) return;
+  var lo = typeof tz.lo === "number" ? tz.lo : 50, hi = typeof tz.hi === "number" ? tz.hi : 450;
+  var v = (d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss !== null ? tz.ss : 300) + dv;
+  d.ovp = Math.max(lo, Math.min(hi, Math.round(v / 5) * 5));
+  cards();
+  clearTimeout(d.ovt);
+  d.ovt = setTimeout(function () { tov(i, "set"); }, 1500);   // a moment after the last press: one change
+}
+function tov(i, what) {
+  var d = DEVS[i], tz = thZone(d), s = d.sum, q; if (!tz || !s) return;
+  if (what === "cancel") q = { ch: d.sw, x: 1 };
+  else if (what === "hold") q = { ch: d.sw, sp: tz.ov.sp, u: 0 };
+  else {
+    var nx = null;                                  // until the next scheduled set-point; a hold stays a hold
+    upcoming(d).some(function (e) { if (e.sp !== undefined && !e.skip) { nx = e; return true; } });
+    q = { ch: d.sw, sp: d.ovp, u: tz.ov && !tz.ov.u ? 0 : nx ? nx.t : 0 };
+  }
+  thCmd(d, "ov=" + JSON.stringify(q)).then(function (st) {
+    THS[d.base || ""] = { st: st, at: Date.now() }; d.ovp = undefined; cards();
+  }).catch(function (e) { d.ovp = undefined; d.err = "Couldn't change the set-point (" + e.message + ")"; cards(); });
+}
+function tgl(on, act, label, off, bare, words) {  // on/off switch; bare = no On/Off word (schedule rows, where On/Off is the action); words = [on, off] instead of On/Off
   return '<button class="tgl' + (on ? " is-on" : "") + '" role="switch" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' +
-    (off ? " disabled" : "") + ' onclick="event.stopPropagation();' + act + '">' + (bare ? "" : '<span class="tgl-t">' + (on ? "On" : "Off") + "</span>") + '<span class="tgl-k"></span></button>';
+    (off ? " disabled" : "") + ' onclick="event.stopPropagation();' + act + '">' + (bare ? "" : '<span class="tgl-t">' + (words ? words[on ? 0 : 1] : on ? "On" : "Off") + "</span>") + '<span class="tgl-k"></span></button>';
 }
 function sw(i, on) {
   var d = DEVS[i];
@@ -831,12 +882,22 @@ function thShow(d) {
   thFind(d).then(function (id) {
     if (id === null) { d.thz = false; return; }
     if (SEL === d) $("tb-tmp").hidden = false;
-    return rpcAt(d.base, "KVS.Get", { key: "thermo_z" + d.sw }).then(function () { d.thz = true; }, function () { d.thz = false; })
+    return rpcAt(d.base, "KVS.Get", { key: "thermo_z" + d.sw }).then(function (r) { d.thz = true; try { d.thc = JSON.parse(r.value); } catch (e) { d.thc = null; } }, function () { d.thz = false; })
       .then(function () { if (SEL === d) { sform(); slist(); } });
   });
 }
+var THS = {};                                     // per device (base): the thermo status for the cards, {st, at}
+function thCard(d) {                              // after a refresh: the thermo status, at most once in 12 s per Shelly
+  var b = d.base || "", c = THS[b];
+  if (THC[b] === null || (c && Date.now() - c.at < 12000)) return Promise.resolve();
+  return thFind(d).then(function (id) {
+    if (id === null) return;
+    return thCmd(d, "").then(function (st) { THS[b] = { st: st, at: Date.now() }; cards(); });
+  }).catch(function () { });
+}
+function thZone(d) { var c = THS[d.base || ""]; return c ? (c.st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null : null; }
 function thCmd(d, q) { return evalAt(d.base, THC[d.base || ""], "thermoCmd(" + JSON.stringify(q || "") + ")").then(function (v) { return typeof v === "string" ? JSON.parse(v) : v; }); }
-function c10(v) { return v === null || v === undefined ? "–" : (v / 10).toFixed(1) + " °C"; }
+function c10(v) { return v === null || v === undefined ? "–" : (v / 10).toFixed(1) + "\u00a0°C"; }
 function thDays(m) { var a = []; for (var i = 0; i < 7; i++) if (m & (1 << i)) a.push(i); return dtxt(a); }
 var TH = null;                                     // what's shown: {d, st, z, cfg, s}
 function thRender() {
@@ -845,6 +906,7 @@ function thRender() {
     .then(function (a) {
       if (SEL !== d) return;
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
+      THS[d.base || ""] = { st: st, at: Date.now() };
       var keepForm = TH && TH.d === d && $("thset").open;
       TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
       thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGsForm(); else thGsStatus(); thChart(d);
@@ -1029,6 +1091,7 @@ function thForm() {
   var c = TH.cfg, st = TH.st;
   thOpts("thp", st.sen, null, c.p, true);
   $("thh").value = c.h / 10; $("thmh").value = c.mh; $("thm").value = String(c.m);
+  $("thlo").value = thLim(c).lo / 10; $("thhi").value = thLim(c).hi / 10;
 }
 function thSave(key, val) {
   var d = TH.d, v = JSON.stringify(val);
@@ -1038,14 +1101,16 @@ function thSave(key, val) {
     .then(function () { $("thmsg").textContent = "Saved"; setTimeout(thRender, 600); })
     .catch(function (e) { $("thmsg").textContent = "Not saved: " + e.message; });
 }
+function thLim(c) { return { lo: c && typeof c.lo === "number" ? c.lo : 50, hi: c && typeof c.hi === "number" ? c.hi : 450 }; }   // x10; 5-45 °C before v1.5.2
 function thSaveCfg() {
-  var h = Math.round(+$("thh").value * 10), mh = Math.round(+$("thmh").value);
+  var h = Math.round(+$("thh").value * 10), mh = Math.round(+$("thmh").value), lo = Math.round(+$("thlo").value * 10), hi = Math.round(+$("thhi").value * 10);
+  if (!($("thlo").value !== "" && $("thhi").value !== "" && lo >= 0 && hi <= 600 && lo < hi)) { $("thmsg").textContent = "Lowest and highest set-point: 0 to 60 °C, lowest below highest"; return; }
   if (!(h >= 1 && h <= 50)) { $("thmsg").textContent = "Band must be 0.1 to 5 °C"; return; }
   if (!(mh >= 0 && mh <= 48)) { $("thmsg").textContent = "Hours must be 0 to 48"; return; }
   if (+$("thp").value < 0 || $("thp").value === "") { $("thmsg").textContent = "Choose the pool probe"; return; }
-  TH.cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value };
+  TH.cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value, lo: lo, hi: hi };
   var was = TH.d.thz;
-  thSave("thermo_z" + TH.d.sw, TH.cfg).then(function () { TH.d.thz = true; if (!was) sform(); });
+  thSave("thermo_z" + TH.d.sw, TH.cfg).then(function () { TH.d.thz = true; TH.d.thc = TH.cfg; sform(); });
 }
 function thReset() { thCmd(TH.d, "reset=" + TH.d.sw).then(function () { thRender(); }); }
 setInterval(function () { if (SEL && TAB === "tmp" && !document.hidden) thRender(); }, 10000);
@@ -1056,6 +1121,7 @@ function sform() {
   Array.prototype.forEach.call($("sac").options, function (o) { o.hidden = tz ? o.value !== "sp" : o.value === "sp"; });
   if (tz) $("sac").value = "sp"; else if ($("sac").value === "sp") $("sac").value = "on";
   $("sact").hidden = $("sacu").hidden = $("sac").value !== "sp";
+  if (SEL && SEL.thz) { var lm = thLim(SEL.thc); $("sact").min = lm.lo / 10; $("sact").max = lm.hi / 10; }
   ishow();
   $("fx").hidden = tg > 0; $("zm").hidden = tg === 0;
   $("smn").hidden = $("sof").value === "0";
@@ -1089,7 +1155,8 @@ function done() { sclose(); msg("Saved"); }
 function ssave() {
   var d = SEL, tg = +$("stg").value, on = $("sac").value === "on", ia = iread(), spa = $("sac").value === "sp", spv = Math.round(+$("sact").value * 10);
   if (ia === false) return;
-  if (spa && !(spv >= 50 && spv <= 450)) { msg("Temperature must be 5 to 45 °C"); return; }
+  var lim = thLim(d.thc);
+  if (spa && !(spv >= lim.lo && spv <= lim.hi)) { msg("Temperature must be " + lim.lo / 10 + " to " + lim.hi / 10 + " °C (change the limits in Temperature, Probe and settings)"); return; }
   if (tg > 0) {
     var sg = +$("sof").value, mn = Math.round(+$("smn").value);
     if (sg !== 0 && !(mn >= 1 && mn <= 180)) { msg("Minutes must be between 1 and 180"); return; }
@@ -1787,7 +1854,9 @@ document.getElementById("app").outerHTML =
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
         '<details class="sub" id="thset"><summary>Probe and settings</summary>' +
           '<label>Pool probe<select id="thp"></select></label>' +
-          '<label>Band, &deg;C (heats below set-point minus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
+          '<label>Band &plusmn; &deg;C (heats below set-point minus this, stops at set-point plus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
+          '<label>Lowest set-point allowed, &deg;C<input type="number" id="thlo" min="0" max="60" step="0.5"></label>' +
+          '<label>Highest set-point allowed, &deg;C<input type="number" id="thhi" min="0" max="60" step="0.5"></label>' +
           '<label>Heating too long after, hours (0 = no limit)<input type="number" id="thmh" min="0" max="48" step="1"></label>' +
           '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
           '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
