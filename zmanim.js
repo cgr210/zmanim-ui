@@ -415,6 +415,7 @@ function refreshDev(d, withSchedules) {
   if (d.core === undefined) return Promise.resolve();
   return core(d, "")
     .then(function (s) { d.sum = s; d.err = null; chNames(d); render(d); return chExpand(d, s); })
+    .then(function () { return thCard(d); })
     .then(function () { if (withSchedules) return loadSchedules(d).then(function () { render(d); }, function () {}); })
     .catch(function (e) { d.err = "Not reachable just now (" + e.message + ")"; cards(); });
 }
@@ -493,26 +494,40 @@ function hero() {
     (b ? '<p class="hero-then">Then ' + name(b).toLowerCase() + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
 }
 
+function atTxt(t, s) { return (/^(Today|Tomorrow)$/.test(dayLabel(t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(t, s.ts, s.off)) + " at " + hm(t, s.off); }
+function sinceTxt(t, s) {                         // "today 16:00", "yesterday 23:30", "Friday 13:38", "Fri 23/10 13:38"
+  var a = Math.floor((t + O(t, s.off)) / 86400), b = Math.floor((s.ts + O(s.ts, s.off)) / 86400), dd = local(t, s.off);
+  return (a === b ? "today" : a === b - 1 ? "yesterday" : b - a < 7 ? DL[dd.getUTCDay()] : DN[dd.getUTCDay()] + " " + dd.getUTCDate() + "/" + (dd.getUTCMonth() + 1)) + " " + hm(t, s.off);
+}
 function cards() {
   $("cards").innerHTML = DEVS.map(function (d, i) {
-    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null;
+    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
     if (s) upcoming(d).some(function (e) { if ((e.on !== null || e.sp !== undefined) && !e.skip) { nx = e; return true; } });
-    var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(nx.t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(nx.t, s.ts, s.off)) + " at " + hm(nx.t, s.off) : "Nothing scheduled this week";
+    var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + atTxt(nx.t, s) : "Nothing scheduled this week";
+    if (tz) {                                     // temperature control: the pool now, its set-point and since when, the next change
+      on = tz.on;
+      nowTxt = tz.t === null ? "No reading" : c10(tz.t) + " now";
+      setTxt = tz.sp !== null ? "Set to " + c10(tz.sp) + (tz.spT ? " since " + sinceTxt(tz.spT, s) : "") : "";
+      nextTxt = nx && nx.sp !== undefined ? "Next: " + c10(nx.sp) + " " + atTxt(nx.t, s) : "No set-point changes this week";
+      if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
+    }
     var ready = s && d.core !== undefined && !d.dead;
     return '<article class="dev' + (on ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '">' +
       '<button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', schedules and details">' +
         '<span class="lamp" aria-hidden="true"></span>' +
         '<span class="dev-txt"><span class="dev-name">' + esc(d.name) + "</span>" +
+          (nowTxt ? '<span class="dev-now">' + esc(nowTxt) + "</span>" : "") +
+          (setTxt ? '<span class="dev-next">' + esc(setTxt) + "</span>" : "") +
           (nextTxt ? '<span class="dev-next">' + esc(nextTxt) + "</span>" : "") +
           (note ? '<span class="dev-note">' + esc(note) + "</span>" : "") + "</span>" +
       "</button>" +
-      tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready) +
+      tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready, false, tz ? ["Heating", "Idle"] : null) +
     "</article>";
   }).join("");
 }
-function tgl(on, act, label, off, bare) {         // on/off switch; bare = no On/Off word (schedule rows, where On/Off is the action)
+function tgl(on, act, label, off, bare, words) {  // on/off switch; bare = no On/Off word (schedule rows, where On/Off is the action); words = [on, off] instead of On/Off
   return '<button class="tgl' + (on ? " is-on" : "") + '" role="switch" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' +
-    (off ? " disabled" : "") + ' onclick="event.stopPropagation();' + act + '">' + (bare ? "" : '<span class="tgl-t">' + (on ? "On" : "Off") + "</span>") + '<span class="tgl-k"></span></button>';
+    (off ? " disabled" : "") + ' onclick="event.stopPropagation();' + act + '">' + (bare ? "" : '<span class="tgl-t">' + (words ? words[on ? 0 : 1] : on ? "On" : "Off") + "</span>") + '<span class="tgl-k"></span></button>';
 }
 function sw(i, on) {
   var d = DEVS[i];
@@ -835,8 +850,18 @@ function thShow(d) {
       .then(function () { if (SEL === d) { sform(); slist(); } });
   });
 }
+var THS = {};                                     // per device (base): the thermo status for the cards, {st, at}
+function thCard(d) {                              // after a refresh: the thermo status, at most once in 12 s per Shelly
+  var b = d.base || "", c = THS[b];
+  if (THC[b] === null || (c && Date.now() - c.at < 12000)) return Promise.resolve();
+  return thFind(d).then(function (id) {
+    if (id === null) return;
+    return thCmd(d, "").then(function (st) { THS[b] = { st: st, at: Date.now() }; cards(); });
+  }).catch(function () { });
+}
+function thZone(d) { var c = THS[d.base || ""]; return c ? (c.st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null : null; }
 function thCmd(d, q) { return evalAt(d.base, THC[d.base || ""], "thermoCmd(" + JSON.stringify(q || "") + ")").then(function (v) { return typeof v === "string" ? JSON.parse(v) : v; }); }
-function c10(v) { return v === null || v === undefined ? "–" : (v / 10).toFixed(1) + " °C"; }
+function c10(v) { return v === null || v === undefined ? "–" : (v / 10).toFixed(1) + "\u00a0°C"; }
 function thDays(m) { var a = []; for (var i = 0; i < 7; i++) if (m & (1 << i)) a.push(i); return dtxt(a); }
 var TH = null;                                     // what's shown: {d, st, z, cfg, s}
 function thRender() {
@@ -845,6 +870,7 @@ function thRender() {
     .then(function (a) {
       if (SEL !== d) return;
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
+      THS[d.base || ""] = { st: st, at: Date.now() };
       var keepForm = TH && TH.d === d && $("thset").open;
       TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
       thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGsForm(); else thGsStatus(); thChart(d);
