@@ -319,7 +319,7 @@ Timer.set(10000, true, function () { readSp(0); });   // reads the set-points, t
 </script>
 <script type="text/plain" id="sheetSrc">/**
  * @OnlyCurrentDoc
- * ZMANIM TEMPERATURE LOG v1.0 - Apps Script for a Google Sheet that keeps the pool temperatures sent by the
+ * ZMANIM TEMPERATURE LOG v1.0.1 - Apps Script for a Google Sheet that keeps the pool temperatures sent by the
  * thermo script (v1.4+) on the Shellys, and gives them to the zmanim page for its 30-day and longer graphs.
  *
  * Set-up (once):
@@ -366,6 +366,7 @@ function tab(q, make) {                         // the pool's tab, found by the 
     sh.getRange(1, 1, 1, 5).setValues([["Time", "Temperature °C", "Set-point °C", "Heating (min)", "Slot"]]).setFontWeight("bold");
     sh.setFrozenRows(1);
     sh.getRange("A:A").setNumberFormat("ddd d mmm yyyy hh:mm");
+    sh.setColumnWidth(1, 170);                   // wide enough for the time
     sh.getRange("B:C").setNumberFormat("0.0");
     const first = ss.getSheets()[0];             // drop the empty "Sheet1" the sheet came with
     if (first.getName() !== want && first.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(first);
@@ -525,7 +526,7 @@ var SIM = (function () {
   }
   function mkSheet(t) {
     return { _t: t, getName: function () { return t.name; }, setName: function (n) { t.name = n; shSave(); }, getLastRow: function () { return t.rows.length; },
-      setFrozenRows: function () {}, deleteRows: function (r, n) { t.rows.splice(r - 1, n); shSave(); },
+      setFrozenRows: function () {}, setColumnWidth: function () {}, deleteRows: function (r, n) { t.rows.splice(r - 1, n); shSave(); },
       getRange: function (r, c, nr, nc) { return typeof r === "string" ? mkRange(t, 1, 1, 0, 0) : mkRange(t, r, c, nr || 1, nc || 1); } };
   }
   var SS = { getActive: function () { return {
