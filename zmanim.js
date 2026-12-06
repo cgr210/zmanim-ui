@@ -526,7 +526,7 @@ function pick(i) {
   ED = null; msg(""); if ($("cpbox")) cpclose();
   if (SEL) sreset();
   document.body.classList.toggle("sheet-open", !!SEL);
-  if (SEL) { tab("sch"); sform(); $("sform").hidden = true; }
+  if (SEL) { tab("sch"); sform(); $("sform").hidden = true; $("sadd").hidden = false; }
   cards(); details();
   if (SEL) { $("sheet-in").scrollTop = 0; $("det-close").focus(); refreshDev(d, true); thShow(d); }
 }
@@ -893,27 +893,25 @@ function shGet(g, q) {                          // the Google Sheet's web app ->
 }
 function thChart(d) {
   var r = THR, el = $("thch"), s = d.sum, g = TH && TH.d === d && TH.st ? TH.st.gs : null;
-  $("thhint").textContent = r === "d" ? "Every 5 minutes, kept in the Shelly's memory" + (g ? " (and in the Google Sheet, so it comes back after a restart)." : ": starts again after a restart.") :
+  $("thhint").textContent = r === "d" ? (g ? "Every 5 minutes, from the Google Sheet." : "Hourly, from the Shelly. With a Google Sheet (below) it's every 5 minutes.") :
     r === "w" ? "Hourly, kept on the Shelly over restarts." : g ? "From the Google Sheet, in " + (r === "m" ? "2-hour" : g.r > 200 ? "12-hour" : "6-hour") + " steps." : "";
   $("thrg-m").hidden = $("thrg-a").hidden = !g;
   if ((r === "m" || r === "a") && !g) { thRange("d"); return; }
-  if (r === "d" || r === "w") {
+  if (r === "w" || (r === "d" && !g)) {         // from the Shelly: hourly points (thermo v1.5), or older formats
     thCmd(d, "hist=" + d.sw).then(function (h) {
       if (SEL !== d || THR !== r) return;
-      var pts, t1, span, step;
+      var pts, t1, span = r === "w" ? 7 * 86400 : 86400, step;
       if (h.h) {                                 // thermo v1.2: 10-minute points, newest last
-        var n = h.h.length; t1 = h.s * 600; span = 86400; step = 600;
+        var n = h.h.length; t1 = h.s * 600; step = 600; span = 86400;
         pts = h.h.map(function (p, i) { var a = Math.floor(p / 1e6), b = Math.floor((p % 1e6) / 100); return { t: (h.s - n + i + 1) * 600, v: a ? (a - 1000) / 10 : null, sp: b ? (b - 1000) / 10 : null, m: p % 100 }; });
-        if (r === "w") { el.innerHTML = '<p class="empty">Update the thermo script to v1.3 for 7 days.</p>'; THG = null; return; }
-      } else if (!h.ls) { el.innerHTML = '<p class="empty">Building up: a point every 5 minutes.</p>'; THG = null; return; }
-      else if (r === "d") { t1 = h.ls * 300; span = 86400; step = 300; pts = thDec(h.b.s, h.b.d * 86400, 300).concat(thDec(h.a.s, h.a.d * 86400, 300)); }
-      else { t1 = (h.wh + 1) * 3600; span = 7 * 86400; step = 3600; pts = thDec(h.w, t1 - h.w.length / 5 * 3600, 3600); }
+      } else if (!h.w) { el.innerHTML = '<p class="empty">Building up: a point every hour.</p>'; THG = null; return; }
+      else { t1 = (h.wh + 1) * 3600; step = 3600; pts = thDec(h.w, t1 - h.w.length / 5 * 3600, 3600); }
       thDraw(d, pts, t1 - span, t1, step);
-    }).catch(function () { el.innerHTML = '<p class="empty">Graph not available (update the thermo script to v1.3).</p>'; THG = null; });
+    }).catch(function () { el.innerHTML = '<p class="empty">Graph not available (update the thermo script).</p>'; THG = null; });
     return;
   }
   if (THG && THG.r === r && THG.dv === d && Date.now() - THG.at < 300000) return;   // sheet ranges: read again every 5 minutes
-  var days = r === "m" ? 30 : g.r, size = r === "m" ? 7200 : g.r > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000);
+  var days = r === "d" ? 1 : r === "m" ? 30 : g.r, size = r === "d" ? 300 : r === "m" ? 7200 : g.r > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000);
   var t1 = Math.ceil(T / size) * size, t0 = t1 - days * 86400;
   el.innerHTML = '<p class="empty">Reading the Google Sheet</p>';
   shGet(g, "a=r&d=" + g.p + "&c=" + d.sw + "&f=" + t0 + "&st=" + size).then(function (j) {
@@ -998,7 +996,7 @@ function thGsStatus() {
   var g = TH.st.gs, s = TH.d.sum, el = $("thghst");
   if (TH.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history in a Google Sheet."; return; }
   if (!g) { el.textContent = "Off. The graph shows up to 7 days from the Shelly itself."; return; }
-  el.textContent = g.err ? "Not sending: " + g.err + ". The Shelly keeps the readings (up to 2 days) and tries again every 5 minutes." :
+  el.textContent = g.err ? "Not sending: " + g.err + ". The Shelly keeps the readings (up to 12 hours) and tries again every 5 minutes." :
     g.ok ? "Sending to the Google Sheet every 5 minutes. Last sent " + dayLabel(g.ok, s ? s.ts : g.ok, s && s.off).toLowerCase() + " at " + hm(g.ok, s && s.off) + ". Keeps " + thKeep(g.r) + "." :
     "Starting: the first readings go within 5 minutes.";
 }

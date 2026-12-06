@@ -1,6 +1,6 @@
 /**
  * @OnlyCurrentDoc
- * ZMANIM TEMPERATURE LOG v1.0 - Apps Script for a Google Sheet that keeps the pool temperatures sent by the
+ * ZMANIM TEMPERATURE LOG v1.0.1 - Apps Script for a Google Sheet that keeps the pool temperatures sent by the
  * thermo script (v1.4+) on the Shellys, and gives them to the zmanim page for its 30-day and longer graphs.
  *
  * Set-up (once):
@@ -47,6 +47,7 @@ function tab(q, make) {                         // the pool's tab, found by the 
     sh.getRange(1, 1, 1, 5).setValues([["Time", "Temperature °C", "Set-point °C", "Heating (min)", "Slot"]]).setFontWeight("bold");
     sh.setFrozenRows(1);
     sh.getRange("A:A").setNumberFormat("ddd d mmm yyyy hh:mm");
+    sh.setColumnWidth(1, 170);                   // wide enough for the time
     sh.getRange("B:C").setNumberFormat("0.0");
     const first = ss.getSheets()[0];             // drop the empty "Sheet1" the sheet came with
     if (first.getName() !== want && first.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(first);
