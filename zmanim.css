@@ -318,4 +318,4 @@ input[type=number] { width: 84px; }
 .tsv { min-width: 82px; text-align: center; font-weight: 700; font-size: 21px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tsx { display: inline-flex; gap: 12px; margin-left: 8px; }
 .tsx button { border: 0; background: none; padding: 0; color: var(--sky-low); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
-.hero-heb { text-align: left; font-size: 19px; margin-top: 6px !important; font-family: "Frank Ruhl Libre", "David", "Times New Roman", serif; opacity: .95; }
+.hero-heb { font-size: 18px; font-family: "Frank Ruhl Libre", "David", "Times New Roman", serif; opacity: .95; }

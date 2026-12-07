@@ -479,19 +479,23 @@ function render(d) { hero(); cards(); if (d === SEL) details(); zshow(); }
 
 // the Hebrew date of a day, with its parsha / Yom Tov / Chanukah etc., in Hebrew (Hebcal, loaded once from the internet)
 var HEB = {}, MONL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-function heb(t, off) {
-  var dd = local(t, off), k = dd.getUTCFullYear() + "-" + dd.getUTCMonth() + "-" + dd.getUTCDate();
+function heb(t, off, lighting) {                  // that day: עש״ק and the parsha before Shabbos, Yom Tov, Chanukah etc., the Hebrew date
+  var dd = local(t, off), k = dd.getUTCFullYear() + "-" + dd.getUTCMonth() + "-" + dd.getUTCDate() + (lighting ? "L" : "");
   if (k in HEB) return HEB[k];
   HEB[k] = "";
   hebcalLib().then(function (hc) {
     var hd = new hc.HDate(new Date(dd.getUTCFullYear(), dd.getUTCMonth(), dd.getUTCDate(), 12)), parts = [];
-    var F = hc.flags, keep = F.CHAG | F.CHOL_HAMOED | F.MINOR_HOLIDAY | F.SPECIAL_SHABBAT | F.ROSH_CHODESH | F.MAJOR_FAST | F.MINOR_FAST;
-    if (hd.getDay() === 6) { var sd = hc.getSedra(hd.getFullYear(), false).lookup(hd); if (!sd.chag) parts.push(new hc.ParshaEvent(sd).render("he-x-NoNikud")); }
+    var F = hc.flags, keep = F.CHAG | F.CHOL_HAMOED | F.MINOR_HOLIDAY | F.SPECIAL_SHABBAT | F.ROSH_CHODESH | F.MAJOR_FAST | F.MINOR_FAST | F.EREV | F.CHANUKAH_CANDLES;
+    var sh = hd.getDay() === 6 ? hd : hd.getDay() === 5 && lighting ? hd.next() : null;   // the Shabbos: this day, or tomorrow when lighting on Friday
+    if (sh) {
+      var sd = hc.getSedra(sh.getFullYear(), false).lookup(sh);
+      parts.push((sh !== hd ? "עש״ק " : "") + (sd.chag ? "" : new hc.ParshaEvent(sd).render("he-x-NoNikud")));
+    }
     (hc.getHolidaysOnDate(hd, false) || []).forEach(function (e) {
       if (e.getFlags() & keep) { var n = e.render("he-x-NoNikud").replace(/\s*\d+$/, ""); if (parts.indexOf(n) < 0) parts.push(n); }
     });
     parts.push(hd.renderGematriya(true));
-    HEB[k] = parts.join(" · ");
+    HEB[k] = parts.filter(function (x) { return x.trim(); }).join(" · ");
     hero();
   }).catch(function () { });
   return "";
@@ -506,13 +510,11 @@ function hero() {
   function name(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(0, i) : e[2]; }   // Candle lighting / Havdalah / Yom Tov night
   function memo(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(i + 3) : ""; }
   var a = zs[0], b = zs[1], dd = local(a[3], s.off), dl = dayLabel(a[3], s.ts, s.off);
-  var when = (/^(Today|Tomorrow)$/.test(dl) ? dl + ", " : "") + DL[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()] + ", " + until(a[3], s.ts);
-  var he = heb(a[3] + (a[4] === 1 ? 86400 : 0), s.off);   // the Shabbos / Yom Tov it starts or ends
+  var when = DL[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()], he = heb(a[3], s.off, a[4] === 1);
   el.innerHTML =
-    '<p class="hero-kind">Next ' + name(a).charAt(0).toLowerCase() + name(a).slice(1) + (memo(a) && memo(a) !== "Shabbat" ? ", " + esc(memo(a)) : "") + "</p>" +
+    '<p class="hero-kind">Next ' + name(a).charAt(0).toLowerCase() + name(a).slice(1) + (memo(a) && memo(a) !== "Shabbat" ? ", " + esc(memo(a)) : "") + " " + until(a[3], s.ts) + "</p>" +
     '<p class="hero-time">' + hm(a[3], s.off) + "</p>" +
-    '<p class="hero-when">' + esc(when) + "</p>" +
-    (he ? '<p class="hero-heb" lang="he" dir="rtl">' + esc(he) + "</p>" : "") +
+    '<p class="hero-when">' + esc(when) + (he ? ' &ndash; <span class="hero-heb" lang="he" dir="rtl">' + esc(he) + "</span>" : "") + "</p>" +
     (b ? '<p class="hero-then">Then ' + name(b).toLowerCase() + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
 }
 
