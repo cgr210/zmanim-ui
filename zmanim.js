@@ -500,22 +500,61 @@ function heb(t, off, lighting) {                  // that day: עש״ק and the 
   }).catch(function () { });
   return "";
 }
+// the list in the top box: the coming Shabbosim and Yamim Tovim for a year, worked out in this browser with Hebcal
+// with this site's saved settings (the same rows and rules as the GitHub job and the script)
+var HYEAR = null, HPICK = 0, HYL = false;
+function hyear() {
+  if (HYEAR || HYL) return;
+  var d = DEVS[0], cf = cfgOf(d); if (!cf) return;
+  HYL = true;
+  hebcalLib().then(function (hc) {
+    var L = locById(cf.l) || { id: "london", lat: 51.50853, lon: -0.12574, tz: "Europe/London" }, now = new Date();
+    var rows = zrows(hc, L, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1), new Date(now.getFullYear() + 1, now.getMonth(), now.getDate()));
+    var c = cf.c || 0, ts = d.sum.ts;
+    HYEAR = rows.map(function (r) {
+      var t = r.type === 1 && r.mode === 0 ? r.sunset - r.sunset % 60 - c * 60 : havCalc(r, cf).t;
+      return { t: t, e: [0, null, (r.type === 2 ? "Havdalah" : r.mode === 0 ? "Candle lighting" : "Yom Tov night") + (r.memo ? " - " + r.memo : ""), t, r.type], r: r };
+    }).filter(function (x) { return x.t && x.t > ts; }).sort(function (x, y) { return x.t - y.t; });
+    hero(true);
+  }).catch(function () { HYL = false; });
+}
+function hopts() {
+  var s = DEVS[0].sum, o = '<option value="">' + (HPICK ? "Back to the next one" : "Show another Shabbos or Yom Tov") + "</option>";
+  if (!HYEAR) return o + (HYL ? "<option disabled>Working them out</option>" : "");
+  var mon = -1;
+  HYEAR.forEach(function (x) {
+    if (x.r.type !== 1) return;                       // one line per candle lighting; havdalah follows on the card
+    var dd = local(x.t, s.off);
+    if (dd.getUTCMonth() !== mon) { o += (mon < 0 ? "" : "</optgroup>") + '<optgroup label="' + MONL[dd.getUTCMonth()] + " " + dd.getUTCFullYear() + '">'; mon = dd.getUTCMonth(); }
+    o += '<option value="' + x.t + '"' + (x.t === HPICK ? " selected" : "") + ">" + DN[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()].slice(0, 3) + ", " + esc(x.r.memo || "Shabbat").replace("Shabbat", "Shabbos") + (x.r.mode === 1 ? " (second night)" : "") + "</option>";
+  });
+  return o + (mon < 0 ? "" : "</optgroup>");
+}
+function hpick(v) { HPICK = +v || 0; hero(true); }
 // the next candle lighting / havdalah, from this device's times
-function hero() {
-  var s = DEVS[0].sum, el = $("hero");
+function hero(force) {
+  var s = DEVS[0].sum, el = $("hero"), ae = document.activeElement;
+  if (!force && ae && ae.closest && ae.closest(".hero-pick")) return;   // not while the list is open
+  if (s && s.ts !== undefined && !HYEAR) setTimeout(hyear, 500);
   if (!s || s.ts === undefined) { el.innerHTML = '<p class="hero-wait">Loading zmanim</p>'; return; }
   var seen = {}, zs = [];                       // one entry per zman (the script's info markers)
   s.next.forEach(function (e) { if ((e[4] === 1 || e[4] === 2) && e[1] === null && !seen[e[3]]) { seen[e[3]] = 1; zs.push(e); } });
   if (!zs.length) { el.innerHTML = '<p class="hero-wait">' + esc(statusNote(s) || "No candle lighting or havdalah in the next week") + "</p>"; return; }
   function name(e) { var i = e[2].indexOf(" - "), n = i > 0 ? e[2].slice(0, i) : e[2]; return n === "Havdalah" ? "havdalah" : "candle lighting"; }   // Yom Tov night (second night, after nightfall) is candle lighting too
   function memo(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(i + 3) : ""; }
-  var a = zs[0], b = zs[1], dd = local(a[3], s.off), dl = dayLabel(a[3], s.ts, s.off);
+  var a = zs[0], b = zs[1], pick = "";
+  if (HPICK && HYEAR) {                             // a Shabbos / Yom Tov chosen in the list: worked out in this browser
+    var k = -1; HYEAR.some(function (e, j) { if (e.t === HPICK) { k = j; return true; } });
+    if (k >= 0) { a = HYEAR[k].e; b = HYEAR[k + 1] ? HYEAR[k + 1].e : null; pick = " picked"; }
+  }
+  var dd = local(a[3], s.off), dl = dayLabel(a[3], s.ts, s.off);
   var when = DL[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()], he = heb(a[3], s.off, a[4] === 1);
   el.innerHTML =
-    '<p class="hero-kind">Next ' + name(a) + " " + until(a[3], s.ts) + "</p>" +
+    '<p class="hero-kind">' + (pick ? name(a).charAt(0).toUpperCase() + name(a).slice(1) : "Next " + name(a)) + " " + until(a[3], s.ts) + "</p>" +
     '<p class="hero-time">' + hm(a[3], s.off) + "</p>" +
     '<p class="hero-when">' + esc(when) + (he ? ' &ndash; <span class="hero-heb" lang="he" dir="rtl">' + esc(he) + "</span>" : "") + "</p>" +
-    (b ? '<p class="hero-then">Then ' + name(b) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
+    (b ? '<p class="hero-then">Then ' + name(b) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "") +
+    '<div class="hero-pick"><select aria-label="Show another Shabbos or Yom Tov" onchange="hpick(this.value)" onfocus="hyear()">' + hopts() + "</select></div>";
 }
 
 function atTxt(t, s) { return (/^(Today|Tomorrow)$/.test(dayLabel(t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(t, s.ts, s.off)) + " at " + hm(t, s.off); }
