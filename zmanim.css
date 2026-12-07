@@ -40,7 +40,7 @@ button, input, select { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
 /* ---------- next zman ---------- */
-.hero {
+.hero { text-align: center;
   background: linear-gradient(180deg, var(--sky-top), var(--sky-low));
   color: var(--sky-text);
   border-radius: 20px;
@@ -325,3 +325,22 @@ input[type=number] { width: 84px; }
 .oset-sec { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 10px; }
 .oset-sec h5 { margin: 0 0 8px; font-size: 15px; }
 .oset-head button { font: inherit; font-size: 15px; padding: 8px 16px; border-radius: 10px; border: 1.5px solid var(--line); background: var(--card); color: var(--text); cursor: pointer; }
+.hero-heb { font-size: 18px; font-family: "Frank Ruhl Libre", "David", "Times New Roman", serif; opacity: .95; }
+.hero-pick { margin-top: 10px; display: flex; justify-content: center; gap: 8px; }
+.hero .hero-pick select, .hero .hero-pick button { font: inherit; font-size: 13px; min-height: 0; height: 28px; line-height: 1.2; color: var(--sky-text); background: rgba(244, 239, 227, .08); border: 1px solid rgba(244, 239, 227, .25); border-radius: 8px; padding: 3px 8px; max-width: 60%; cursor: pointer; }
+.hero-pick button { font-weight: 600; }
+.hero-pick button:focus-visible { outline: 2px solid var(--sky-text); outline-offset: 2px; }
+.hero-pick select option, .hero-pick select optgroup { color: #1f2430; background: #fff; }
+.hero-pick select:focus-visible { outline: 2px solid var(--sky-text); outline-offset: 2px; }
+/* schedule form: which coming dates a candle lighting / havdalah schedule runs on */
+.sprev { margin: 4px 0 12px; }
+.sprev-h { margin: 0 0 4px; color: var(--muted); font-size: 14px; }
+.sprev-t { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sprev-t td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+.sprev-t tr.gap td { border-top: 2px dashed var(--line); }
+.sprev-t tr.skip td { color: var(--muted); }
+.sprev-tm { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sprev-r { white-space: nowrap; text-align: right; }
+.sprev-t tr:not(.skip) .sprev-r { color: #1d7a3a; font-weight: 600; }
+.sprev-t [lang="he"] { font-size: 15px; }
+.sprev-t td:first-child { white-space: nowrap; }
