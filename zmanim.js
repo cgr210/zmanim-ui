@@ -1046,6 +1046,11 @@ function thDraw(d, pts, t0, t1, step) {
     '<div id="thtip" class="thtip" hidden></div>';
   THG = { pts: pts, X: X, Y: Y, L: L, w: w, t0: t0, span: span, W: W, off: off, ts: s && s.ts, step: step };
 }
+function thHeat(m, of) {                          // the heating in one point of the graph, in words
+  if (!m) return "Not heating";
+  if (m >= of) return "Heating";
+  return of <= 5 ? "Heating for " + thMins(m) : "Heating " + Math.round(m / of * 100) + "% of the time";
+}
 function thMins(m) { return m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + m % 60 + " min" : ""); }
 function thHover(ev) {
   var x = $("thx"), dot = $("thdot"), tip = $("thtip");
@@ -1059,7 +1064,7 @@ function thHover(ev) {
   if (best.v !== null) { dot.setAttribute("cx", px); dot.setAttribute("cy", THG.Y(best.v)); dot.setAttribute("visibility", "visible"); } else dot.setAttribute("visibility", "hidden");
   var when = st <= 300 ? dayLabel(best.t, THG.ts, THG.off) + " " + hm(best.t, THG.off) : dmy(from, THG.off) + " " + hm(from, THG.off) + "–" + hm(best.t, THG.off);
   tip.innerHTML = "<b>" + esc(when) + "</b><br>Pool " + (best.v === null ? "–" : best.v.toFixed(1) + " °C" + (st > 300 ? " (average)" : "")) +
-    "<br>Set-point " + (best.sp === null ? "–" : best.sp.toFixed(1) + " °C") + "<br>Heating " + thMins(best.m) + " of " + thMins(st / 60);
+    "<br>Set-point " + (best.sp === null ? "–" : best.sp.toFixed(1) + " °C") + "<br>" + thHeat(best.m, st / 60);
   tip.hidden = false;
   var left = px / THG.W * box.width; tip.style.left = Math.max(0, Math.min(box.width - 170, left + 10)) + "px";
 }
