@@ -40,7 +40,7 @@ button, input, select { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
 /* ---------- next zman ---------- */
-.hero {
+.hero { text-align: center;
   background: linear-gradient(180deg, var(--sky-top), var(--sky-low));
   color: var(--sky-text);
   border-radius: 20px;

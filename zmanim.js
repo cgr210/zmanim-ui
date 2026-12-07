@@ -507,15 +507,15 @@ function hero() {
   var seen = {}, zs = [];                       // one entry per zman (the script's info markers)
   s.next.forEach(function (e) { if ((e[4] === 1 || e[4] === 2) && e[1] === null && !seen[e[3]]) { seen[e[3]] = 1; zs.push(e); } });
   if (!zs.length) { el.innerHTML = '<p class="hero-wait">' + esc(statusNote(s) || "No candle lighting or havdalah in the next week") + "</p>"; return; }
-  function name(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(0, i) : e[2]; }   // Candle lighting / Havdalah / Yom Tov night
+  function name(e) { var i = e[2].indexOf(" - "), n = i > 0 ? e[2].slice(0, i) : e[2]; return n === "Havdalah" ? "havdalah" : "candle lighting"; }   // Yom Tov night (second night, after nightfall) is candle lighting too
   function memo(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(i + 3) : ""; }
   var a = zs[0], b = zs[1], dd = local(a[3], s.off), dl = dayLabel(a[3], s.ts, s.off);
   var when = DL[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()], he = heb(a[3], s.off, a[4] === 1);
   el.innerHTML =
-    '<p class="hero-kind">Next ' + name(a).charAt(0).toLowerCase() + name(a).slice(1) + (memo(a) && memo(a) !== "Shabbat" ? ", " + esc(memo(a)) : "") + " " + until(a[3], s.ts) + "</p>" +
+    '<p class="hero-kind">Next ' + name(a) + " " + until(a[3], s.ts) + "</p>" +
     '<p class="hero-time">' + hm(a[3], s.off) + "</p>" +
     '<p class="hero-when">' + esc(when) + (he ? ' &ndash; <span class="hero-heb" lang="he" dir="rtl">' + esc(he) + "</span>" : "") + "</p>" +
-    (b ? '<p class="hero-then">Then ' + name(b).toLowerCase() + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
+    (b ? '<p class="hero-then">Then ' + name(b) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "");
 }
 
 function atTxt(t, s) { return (/^(Today|Tomorrow)$/.test(dayLabel(t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(t, s.ts, s.off)) + " at " + hm(t, s.off); }
