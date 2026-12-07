@@ -519,7 +519,7 @@ function hyear() {
   }).catch(function () { HYL = false; });
 }
 function hopts() {
-  var s = DEVS[0].sum, o = '<option value="">' + (HPICK ? "Back to the next one" : "Show another Shabbos or Yom Tov") + "</option>";
+  var s = DEVS[0].sum, o = '<option value="">' + (HPICK ? "The next one" : "Another date…") + "</option>";
   if (!HYEAR) return o + (HYL ? "<option disabled>Working them out</option>" : "");
   var mon = -1;
   HYEAR.forEach(function (x) {
@@ -554,7 +554,8 @@ function hero(force) {
     '<p class="hero-time">' + hm(a[3], s.off) + "</p>" +
     '<p class="hero-when">' + esc(when) + (he ? ' &ndash; <span class="hero-heb" lang="he" dir="rtl">' + esc(he) + "</span>" : "") + "</p>" +
     (b ? '<p class="hero-then">Then ' + name(b) + " " + (/^(Today|Tomorrow)$/.test(dayLabel(b[3], s.ts, s.off)) ? "" : "on ") + lc(dayLabel(b[3], s.ts, s.off)) + " at " + hm(b[3], s.off) + "</p>" : "") +
-    '<div class="hero-pick"><select aria-label="Show another Shabbos or Yom Tov" onchange="hpick(this.value)" onfocus="hyear()">' + hopts() + "</select></div>";
+    '<div class="hero-pick"><select aria-label="Show another Shabbos or Yom Tov" onchange="hpick(this.value)" onfocus="hyear()">' + hopts() + "</select>" +
+      (HPICK ? '<button onclick="hpick(0)">Today</button>' : "") + "</div>";
 }
 
 function atTxt(t, s) { return (/^(Today|Tomorrow)$/.test(dayLabel(t, s.ts, s.off)) ? "" : "on ") + lc(dayLabel(t, s.ts, s.off)) + " at " + hm(t, s.off); }
