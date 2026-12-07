@@ -323,3 +323,15 @@ input[type=number] { width: 84px; }
 .hero-pick select { font: inherit; font-size: 14px; color: var(--sky-text); background: rgba(244, 239, 227, .1); border: 1px solid rgba(244, 239, 227, .3); border-radius: 10px; padding: 6px 10px; max-width: 100%; cursor: pointer; }
 .hero-pick select option, .hero-pick select optgroup { color: #1f2430; background: #fff; }
 .hero-pick select:focus-visible { outline: 2px solid var(--sky-text); outline-offset: 2px; }
+/* schedule form: which coming dates a candle lighting / havdalah schedule runs on */
+.sprev { margin: 4px 0 12px; }
+.sprev-h { margin: 0 0 4px; color: var(--muted); font-size: 14px; }
+.sprev-t { width: 100%; border-collapse: collapse; font-size: 14px; }
+.sprev-t td { padding: 5px 6px; border-top: 1px solid var(--line); vertical-align: top; }
+.sprev-t tr.gap td { border-top: 2px dashed var(--line); }
+.sprev-t tr.skip td { color: var(--muted); }
+.sprev-tm { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sprev-r { white-space: nowrap; text-align: right; }
+.sprev-t tr:not(.skip) .sprev-r { color: #1d7a3a; font-weight: 600; }
+.sprev-t [lang="he"] { font-size: 15px; }
+.sprev-t td:first-child { white-space: nowrap; }
