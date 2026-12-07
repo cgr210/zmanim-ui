@@ -597,7 +597,7 @@ var TAB = "sch";
 function tab(t) {
   TAB = t;
   if (t === "tmp") thRender();
-  ["sch", "up", "hist", "in", "tmp"].forEach(function (k) {
+  ["sch", "up", "hist", "tmp"].forEach(function (k) {
     $("t-" + k).hidden = k !== t;
     var b = $("tb-" + k); b.setAttribute("aria-selected", k === t); b.classList.toggle("on", k === t);
   });
@@ -797,15 +797,19 @@ function isent(rs) {                            // the rule in words: "a press t
   return "a press " + a(p[0], p[1]) + (p[1] ? "; a second press within that time " + (p[2] ? a(p[3], p[4]) : "does nothing") : "");
 }
 function itag(d, rs) { return ion(d) && rs !== undefined && rs !== null ? '<span class="tag">' + esc(itxt(rs)) + "</span>" : ""; }
-function ishow() {                               // input part of the form, and the device's input settings
-  var d = SEL, ok = iok(d), on = ok && ion(d);
-  $("ipanel").hidden = !d; if (!d) return;
+function ipShow() {                              // the output's input settings, in Manage devices
+  var d = OD; if (!d) return;
+  var ok = iok(d), on = ok && ion(d);
   $("iold").hidden = ok; $("iset").hidden = !ok;
   $("ien").checked = on; $("ish").checked = ok && String(d.inp || "").charAt(2) === "1"; $("ish").disabled = !on;
-  $("ifm").hidden = !on || $("sac").value === "sp";
   $("inow").hidden = !on;
   if (on) $("inow").textContent = "Right now: " + isent(d.ia) +
     (String(d.inp).charAt(2) === "1" && d.sum && d.sum.holy ? " (but it's Shabbos/Yom Tov, so presses are ignored)" : "") + ".";
+}
+function ishow() {                               // input part of the schedule form
+  var d = SEL; if (!d) return;
+  var ok = iok(d), on = ok && ion(d);
+  $("ifm").hidden = !on || $("sac").value === "sp";
   var act = $("iac").value === "1", tm = act && $("im1").value === "1";
   $("ifirst").hidden = !act; $("in1").hidden = !tm; $("isec").hidden = !tm;
   var s2 = $("is2").value !== "0";
@@ -860,10 +864,10 @@ function iforce(d) {                            // after a change: put the rule 
       if (t <= ts) { if (t > bt) { bt = t; best = j; } break; }
     }
   });
-  if (best) return rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_ia"), value: best.ia }).then(function () { d.ia = best.ia; if (d === SEL) ishow(); });
+  if (best) return rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_ia"), value: best.ia }).then(function () { d.ia = best.ia; if (d === SEL) ishow(); if (d === OD) ipShow(); });
 }
 function isave() {                               // tick boxes: save on the device, input Detached, schedules carry a press rule
-  var d = SEL, en = $("ien").checked, sh = en && $("ish").checked;
+  var d = OD, en = $("ien").checked, sh = en && $("ish").checked;
   $("imsg").textContent = "Saving";
   var p = rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_in"), value: (en ? "1" : "0") + "," + (sh ? "1" : "0") })
     .then(function () { return rpcAt(d.base, "Switch.SetConfig", { id: d.sw, config: { in_mode: "detached" } }); });
@@ -874,7 +878,8 @@ function isave() {                               // tick boxes: save on the devi
   });
   p.then(function () { d.inp = (en ? "1" : "0") + "," + (sh ? "1" : "0"); return refreshDev(d, true); }).then(function () { return iforce(d); })
     .then(function () { $("imsg").textContent = en ? "Saved. Set what a press does on each schedule." : "Saved. Presses now do nothing."; })
-    .catch(function (e) { $("imsg").textContent = "Failed: " + e.message; ishow(); });
+    .then(function () { ipShow(); if (d === SEL) ishow(); })
+    .catch(function (e) { $("imsg").textContent = "Failed: " + e.message; ipShow(); });
 }
 
 // ---- temperature control (thermo script, e.g. mikvah pools) - one zone per relay
@@ -919,10 +924,9 @@ function thRender() {
       if (SEL !== d) return;
       var st = a[0], z = (st.z || []).filter(function (x) { return x.ch === d.sw; })[0] || null;
       THS[d.base || ""] = { st: st, at: Date.now() };
-      var keepForm = TH && TH.d === d && $("thset").open;
-      TH = { d: d, st: st, z: z, cfg: a[1] || { p: st.sen.length ? st.sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
-      thStatus(); if (!keepForm) thForm(); if (!$("thgh").open) thGsForm(); else thGsStatus(); thChart(d);
-      if (!a[1]) { $("thset").open = true; $("thst").innerHTML = '<p class="hint">Temperature control isn\'t set up on this output yet. Choose the probe below and press Save, then add set-points.</p>'; }
+      TH = { d: d, st: st, z: z };
+      thStatus(); thChart(d);
+      if (!a[1]) $("thst").innerHTML = '<p class="hint">Temperature control isn\'t set up on this output yet.</p><div class="row"><button class="primary" onclick="osettings()">Set it up</button></div>';
     }).catch(function (e) { $("thst").innerHTML = '<p class="empty">Not reachable just now (' + esc(e.message) + ")</p>"; });
 }
 function thStatus() {
@@ -1061,14 +1065,14 @@ function thHover(ev) {
 }
 // Google Sheet settings (for the whole Shelly: every pool on it)
 function thGsForm() {
-  var g = TH.st.gs, ok = TH.st.st !== false;
+  var g = OT.st.gs, ok = OT.st.st !== false;
   $("thgu").value = g ? g.u : ""; $("thgt").value = g ? g.k : ""; $("thgk").value = String(g ? g.r : 62);
   $("thgoff").hidden = !g; $("thgform").hidden = !ok;
   thGsStatus();
 }
 function thGsStatus() {
-  var g = TH.st.gs, s = TH.d.sum, el = $("thghst");
-  if (TH.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history in a Google Sheet."; return; }
+  var g = OT.st.gs, s = OT.d.sum, el = $("thghst");
+  if (OT.st.st === false) { el.textContent = "Update the Shelly's firmware (1.5 or later) to keep history in a Google Sheet."; return; }
   if (!g) { el.textContent = "Off. The graph shows up to 7 days from the Shelly itself."; return; }
   el.textContent = g.err ? "Not sending: " + g.err + ". The Shelly keeps the readings (up to 12 hours) and tries again every 5 minutes." :
     g.ok ? "Sending to the Google Sheet every 5 minutes. Last sent " + dayLabel(g.ok, s ? s.ts : g.ok, s && s.off).toLowerCase() + " at " + hm(g.ok, s && s.off) + ". Keeps " + thKeep(g.r) + "." :
@@ -1082,15 +1086,15 @@ function thGsSave() {
   $("thgmsg").textContent = "Checking the sheet";
   shGet({ u: u, k: k }, "a=day&d=test&c=0&s=0").then(function () {
     $("thgmsg").textContent = "Saving";
-    return thCmd(TH.d, "gs=" + JSON.stringify({ u: u, k: k, r: r }));
+    return thCmd(OT.d, "gs=" + JSON.stringify({ u: u, k: k, r: r }));
   }).then(function (st) {
     if (st.err) throw new Error(st.err);
-    TH.st = st; thGsForm(); THG = null; thChart(TH.d);
+    OT.st = st; thGsForm(); THG = null; if (TH && TH.d.base === OT.d.base) TH.st = st;
     $("thgmsg").textContent = "Saved. The Shelly sends its readings every 5 minutes; the line above shows how it goes.";
   }).catch(function (e) { $("thgmsg").textContent = "Not saved: " + e.message; });
 }
 function thGsOff() {
-  thCmd(TH.d, 'gs={"u":""}').then(function (st) { TH.st = st; thGsForm(); thRange(THR === "m" || THR === "a" ? "d" : THR); $("thgmsg").textContent = "Stopped. The rows already in the sheet stay there."; })
+  thCmd(OT.d, 'gs={"u":""}').then(function (st) { OT.st = st; thGsForm(); if (TH && TH.d.base === OT.d.base) TH.st = st; $("thgmsg").textContent = "Stopped. The rows already in the sheet stay there."; })
     .catch(function (e) { $("thgmsg").textContent = "Failed: " + e.message; });
 }
 function thOpts(sel, list, none, cur, unit) {
@@ -1100,17 +1104,17 @@ function thOpts(sel, list, none, cur, unit) {
   $(sel).value = String(cur);
 }
 function thForm() {
-  var c = TH.cfg, st = TH.st;
+  var c = OT.cfg, st = OT.st;
   thOpts("thp", st.sen, null, c.p, true);
   $("thh").value = c.h / 10; $("thmh").value = c.mh; $("thm").value = String(c.m);
   $("thlo").value = thLim(c).lo / 10; $("thhi").value = thLim(c).hi / 10;
 }
 function thSave(key, val) {
-  var d = TH.d, v = JSON.stringify(val);
+  var d = OT.d, v = JSON.stringify(val);
   if (v.length > 250) return Promise.reject(new Error("too many set-points for the device's storage"));
   $("thmsg").textContent = "Saving";
   return rpcAt(d.base, "KVS.Set", { key: key, value: v }).then(function () { return thCmd(d, "reload"); })
-    .then(function () { $("thmsg").textContent = "Saved"; setTimeout(thRender, 600); })
+    .then(function () { $("thmsg").textContent = "Saved"; if (TH && TH.d === d) setTimeout(thRender, 600); })
     .catch(function (e) { $("thmsg").textContent = "Not saved: " + e.message; });
 }
 function thLim(c) { return { lo: c && typeof c.lo === "number" ? c.lo : 50, hi: c && typeof c.hi === "number" ? c.hi : 450 }; }   // x10; 5-45 °C before v1.5.2
@@ -1120,9 +1124,9 @@ function thSaveCfg() {
   if (!(h >= 1 && h <= 50)) { $("thmsg").textContent = "Band must be 0.1 to 5 °C"; return; }
   if (!(mh >= 0 && mh <= 48)) { $("thmsg").textContent = "Hours must be 0 to 48"; return; }
   if (+$("thp").value < 0 || $("thp").value === "") { $("thmsg").textContent = "Choose the pool probe"; return; }
-  TH.cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value, lo: lo, hi: hi };
-  var was = TH.d.thz;
-  thSave("thermo_z" + TH.d.sw, TH.cfg).then(function () { TH.d.thz = true; TH.d.thc = TH.cfg; sform(); });
+  var d = OT.d, cfg = { p: +$("thp").value, o: -1, f: -1, h: h, mx: 900, mh: mh, m: +$("thm").value, lo: lo, hi: hi };
+  OT.cfg = cfg;
+  thSave("thermo_z" + d.sw, cfg).then(function () { d.thz = true; d.thc = cfg; delete THS[d.base || ""]; if (SEL === d) sform(); });
 }
 function thReset() { thCmd(TH.d, "reset=" + TH.d.sw).then(function () { thRender(); }); }
 setInterval(function () { if (SEL && TAB === "tmp" && !document.hidden) thRender(); }, 10000);
@@ -1687,6 +1691,40 @@ function zday() {
 }
 function dayTitle(w) { var d = new Date(w * 1000); return DL[d.getUTCDay()] + " " + d.getUTCDate() + " " + ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()]; }
 
+// ------------------------------------------------------------------ settings of one output (Manage devices): input, temperature, Google Sheet
+var OD = null, OT = null;                         // the output being set up, and its thermo status and settings
+function oeditAt(i, sw) {                         // from a row of the device list
+  var e = DE[i], base = e.self ? "" : "http://" + e.oip;
+  var d = DEVS.filter(function (x) { return (x.base || "") === base && (sw < 0 || x.sw === sw); })[0];
+  if (!d) { $("dmsg").textContent = "Save the devices first, then open its settings."; return; }
+  oedit(d);
+}
+function oedit(d) {
+  OD = d; OT = null;
+  $("oset").hidden = false; $("oset-t").textContent = "Settings for " + d.name;
+  $("os-th").hidden = $("os-gs").hidden = true; $("thmsg").textContent = $("thgmsg").textContent = $("imsg").textContent = "";
+  ipShow();
+  thFind(d).then(function (id) {
+    if (OD !== d || id === null) return;
+    return Promise.all([thCmd(d, ""), rpcAt(d.base, "KVS.Get", { key: "thermo_z" + d.sw }).then(function (r) { return JSON.parse(r.value); }).catch(function () { return null; })])
+      .then(function (a) {
+        if (OD !== d) return;
+        OT = { d: d, st: a[0], cfg: a[1] || { p: a[0].sen.length ? a[0].sen[0][0] : -1, o: -1, f: -1, h: 5, mx: 900, mh: 6, m: 1 } };
+        $("os-th").hidden = $("os-gs").hidden = false;
+        thForm(); thGsForm();
+        if (!a[1]) $("thmsg").textContent = "Temperature control isn't set up on this output yet: choose the probe and press Save.";
+      });
+  }).catch(function (e) { $("thmsg").textContent = "Not reachable just now (" + e.message + ")"; });
+  setTimeout(function () { $("oset").scrollIntoView({ block: "start", behavior: "smooth" }); }, 50);
+}
+function oclose() { OD = OT = null; $("oset").hidden = true; }
+function osettings() {                            // from an output's window: its settings in Manage devices
+  var d = SEL;
+  if (d) pick(DEVS.indexOf(d));                   // closes the window
+  location.hash = "#settings";
+  setTimeout(function () { $("manage").open = true; oedit(d); }, 60);
+}
+
 // ------------------------------------------------------------------ device list editor
 var DE = null;
 function dlist() {
@@ -1697,13 +1735,15 @@ function dlist() {
   });
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
-      (e.self ? '<span class="dv-self">This device</span>' :
+      (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()">' +
         '<button onclick="ddel(' + i + ')">Remove</button>' +
+        (!(e.chs || []).length && e.oip ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") +
         (GROUPS.length > 1 && e.ip === e.oip && e.oip ? '<select class="dv-mv" aria-label="Move to another group" onchange="dmove(' + i + ',+this.value)"><option value="">Move to…</option>' +
           GROUPS.map(function (g, gi) { return g[1] === MYIP ? "" : '<option value="' + gi + '">' + esc(g[0]) + "</option>"; }).join("") + "</select>" : "")) + "</li>" +
       (e.chs || []).map(function (c, k) {                 // outputs of a multi-relay device
-        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' + "</li>";
+        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' +
+          ((e.self || e.oip) ? '<button onclick="oeditAt(' + i + ',' + c.sw + ')">Settings</button>' : "") + "</li>";
       }).join("");
   }).join("");
 }
@@ -1825,7 +1865,7 @@ document.getElementById("app").outerHTML =
       '<button class="det-close" id="det-close" onclick="pick(DEVS.indexOf(SEL))" aria-label="Close">&times;</button></div>' +
     '<div class="tabs" role="tablist">' +
       '<button role="tab" id="tb-sch" onclick="tab(\'sch\')">Schedules</button><button role="tab" id="tb-up" onclick="tab(\'up\')">Coming up</button>' +
-      '<button role="tab" id="tb-hist" onclick="tab(\'hist\')">History</button><button role="tab" id="tb-in" onclick="tab(\'in\')">Input</button><button role="tab" id="tb-tmp" onclick="tab(\'tmp\')" hidden>Temperature</button></div>' +
+      '<button role="tab" id="tb-hist" onclick="tab(\'hist\')">History</button><button role="tab" id="tb-tmp" onclick="tab(\'tmp\')" hidden>Temperature</button></div>' +
     '<div class="tabp" id="t-sch" role="tabpanel"><div class="ph"><p class="hint">Tap a schedule to change it. The switch turns it on or off.</p><button class="ph-btn" id="cpall" onclick="cpopen(\'all\')">Copy all to…</button></div>' +
       '<ul id="sl" class="schs"></ul>' +
       '<div class="cpbox" id="cpbox" hidden><span id="cplabel"></span><select id="cpto" aria-label="Copy to"></select>' +
@@ -1864,40 +1904,8 @@ document.getElementById("app").outerHTML =
           '<span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
         '<div id="thch" class="thch"></div><p class="hint" id="thhint"></p></div>' +
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
-        '<details class="sub" id="thset"><summary>Probe and settings</summary>' +
-          '<label>Pool probe<select id="thp"></select></label>' +
-          '<label>Band &plusmn; &deg;C (heats below set-point minus this, stops at set-point plus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
-          '<label>Lowest set-point allowed, &deg;C<input type="number" id="thlo" min="0" max="60" step="0.5"></label>' +
-          '<label>Highest set-point allowed, &deg;C<input type="number" id="thhi" min="0" max="60" step="0.5"></label>' +
-          '<label>Heating too long after, hours (0 = no limit)<input type="number" id="thmh" min="0" max="48" step="1"></label>' +
-          '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
-          '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
-          '<p class="hint">The relay only calls for heat. Keep an independent hard-wired high-limit thermostat on the heat exchanger.</p></details>' +
-        '<details class="sub" id="thgh"><summary>Long-term history (Google Sheet)</summary>' +
-          '<p class="hint" id="thghst" aria-live="polite"></p>' +
-          '<div id="thgform"><p class="hint">For this whole Shelly (every pool on it). It sends a reading every 5 minutes to a Google Sheet of yours: a tab per pool, a row per reading. Rows older than you keep are deleted every day. Here you see 30 days and more.</p>' +
-          '<label>Web app URL<input id="thgu" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false"></label>' +
-          '<label>Token<input type="password" id="thgt" autocomplete="off" spellcheck="false"></label>' +
-          '<label>Keep<select id="thgk"><option value="31">1 month</option><option value="62">2 months</option><option value="92">3 months</option><option value="183">6 months</option><option value="366">1 year</option><option value="731">2 years</option></select></label>' +
-          '<div class="row"><button class="primary" onclick="thGsSave()">Save</button><button id="thgoff" onclick="thGsOff()">Stop sending</button></div>' +
-          '<details class="howto"><summary>Setting up the Google Sheet</summary><ol>' +
-            '<li>In Google Sheets make a new sheet, e.g. <b>Mikvah temperatures</b>. If you are signed in to several Google accounts, do this in a private window with only the one account.</li>' +
-            '<li><b>Extensions, Apps Script</b>. Replace everything in Code.gs with <a href="https://github.com/cgr210/zmanim-ui/blob/main/tools/zmanim_temperature_log.gs" target="_blank" rel="noopener">zmanim_temperature_log.gs</a>. Change <b>TOKEN</b> to a long random word of letters and digits. Save.</li>' +
-            '<li><b>Deploy, New deployment</b>, gear, <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy and allow access (Advanced, Go to ... (unsafe): it is your own script).</li>' +
-            '<li>Copy the <b>Web app URL</b> and paste it above with the token. Save.</li></ol></details></div>' +
-          '<p class="note" id="thgmsg" aria-live="polite"></p></details>' +
-      '</div><p class="note" id="thmsg" aria-live="polite"></p></div>' +
-    '<div class="tabp" id="t-in" role="tabpanel" hidden>' + 
-    '<div id="ipanel">' +
-      '<p class="hint" id="iold" hidden>Update this device\'s script to v8.5 to use its input (push button or wall switch) from this page.</p>' +
-      '<div id="iset"><label class="check"><input type="checkbox" id="ien" onchange="isave()">Use the push button / wall switch on this output</label>' +
-        '<p class="hint isub">Off: pressing it does nothing. On: each schedule decides what a press does, from that schedule until the next one. You set this when you add or edit a schedule.</p>' +
-        '<label class="check"><input type="checkbox" id="ish" onchange="isave()">Ignore it on Shabbos and Yom Tov</label>' +
-        '<p class="hint isub">From candle lighting until havdalah, pressing it does nothing.</p>' +
-        '<p class="inow" id="inow" hidden></p>' +
-        '<p class="hint">If you made an action for this input in the Shelly app, delete it, or both will react to a press.</p>' +
-        '<p class="note" id="imsg" aria-live="polite"></p></div></div>' +
-    '</div>' +
+        '<div class="row"><button onclick="osettings()">Probe, limits and Google Sheet settings</button></div>' +
+      '</div></div>' +
     '</div>' +
   '</section>' +
   '<section id="setv" class="setv" hidden aria-label="Settings">' +
@@ -1951,6 +1959,47 @@ document.getElementById("app").outerHTML =
     '<div class="row"><button onclick="dadd()">Add device</button><button id="dfbtn" onclick="dfind()">Find devices</button><button class="primary" onclick="dsave()">Save devices</button></div>' +
     '<div id="dfind" class="dfind" aria-live="polite"></div>' +
     '<p class="note" id="dmsg" aria-live="polite"></p>' +
+    '<div id="oset" class="oset" hidden><div class="oset-head"><h4 id="oset-t"></h4><button onclick="oclose()">Close</button></div>' +
+      '<div class="oset-sec"><h5>Push button / wall switch</h5>' +
+    '<div id="ipanel">' +
+      '<p class="hint" id="iold" hidden>Update this device\'s script to v8.5 to use its input (push button or wall switch) from this page.</p>' +
+      '<div id="iset"><label class="check"><input type="checkbox" id="ien" onchange="isave()">Use the push button / wall switch on this output</label>' +
+        '<p class="hint isub">Off: pressing it does nothing. On: each schedule decides what a press does, from that schedule until the next one. You set this when you add or edit a schedule.</p>' +
+        '<label class="check"><input type="checkbox" id="ish" onchange="isave()">Ignore it on Shabbos and Yom Tov</label>' +
+        '<p class="hint isub">From candle lighting until havdalah, pressing it does nothing.</p>' +
+        '<p class="inow" id="inow" hidden></p>' +
+        '<p class="hint">If you made an action for this input in the Shelly app, delete it, or both will react to a press.</p>' +
+        '<p class="note" id="imsg" aria-live="polite"></p></div></div>' +
+      '</div>' +
+      '<div class="oset-sec" id="os-th" hidden><h5>Temperature control</h5>' +
+        '<div id="thset">' +
+          '<label>Pool probe<select id="thp"></select></label>' +
+          '<label>Band &plusmn; &deg;C (heats below set-point minus this, stops at set-point plus this)<input type="number" id="thh" min="0.1" max="5" step="0.1"></label>' +
+          '<label>Lowest set-point allowed, &deg;C<input type="number" id="thlo" min="0" max="60" step="0.5"></label>' +
+          '<label>Highest set-point allowed, &deg;C<input type="number" id="thhi" min="0" max="60" step="0.5"></label>' +
+          '<label>Heating too long after, hours (0 = no limit)<input type="number" id="thmh" min="0" max="48" step="1"></label>' +
+          '<label>Mode<select id="thm"><option value="1">Automatic</option><option value="0">Off</option></select></label>' +
+          '<div class="row"><button class="primary" onclick="thSaveCfg()">Save</button></div>' +
+          '<p class="hint">The relay only calls for heat. Keep an independent hard-wired high-limit thermostat on the heat exchanger.</p>' +
+          '<p class="note" id="thmsg" aria-live="polite"></p></div>' +
+      '</div>' +
+      '<div class="oset-sec" id="os-gs" hidden><h5>Long-term history (Google Sheet)</h5>' +
+        '<div id="thgh">' +
+          '<p class="hint" id="thghst" aria-live="polite"></p>' +
+          '<div id="thgform"><p class="hint">For this whole Shelly (every pool on it). It sends a reading every 5 minutes to a Google Sheet of yours: a tab per pool, a row per reading. Rows older than you keep are deleted every day. Here you see 30 days and more.</p>' +
+          '<label>Web app URL<input id="thgu" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false"></label>' +
+          '<label>Token<input type="password" id="thgt" autocomplete="off" spellcheck="false"></label>' +
+          '<label>Keep<select id="thgk"><option value="31">1 month</option><option value="62">2 months</option><option value="92">3 months</option><option value="183">6 months</option><option value="366">1 year</option><option value="731">2 years</option></select></label>' +
+          '<div class="row"><button class="primary" onclick="thGsSave()">Save</button><button id="thgoff" onclick="thGsOff()">Stop sending</button></div>' +
+          '<details class="howto"><summary>Setting up the Google Sheet</summary><ol>' +
+            '<li>In Google Sheets make a new sheet, e.g. <b>Mikvah temperatures</b>. If you are signed in to several Google accounts, do this in a private window with only the one account.</li>' +
+            '<li><b>Extensions, Apps Script</b>. Replace everything in Code.gs with <a href="https://github.com/cgr210/zmanim-ui/blob/main/tools/zmanim_temperature_log.gs" target="_blank" rel="noopener">zmanim_temperature_log.gs</a>. Change <b>TOKEN</b> to a long random word of letters and digits. Save.</li>' +
+            '<li><b>Deploy, New deployment</b>, gear, <b>Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>. Deploy and allow access (Advanced, Go to ... (unsafe): it is your own script).</li>' +
+            '<li>Copy the <b>Web app URL</b> and paste it above with the token. Save.</li></ol></details></div>' +
+          '<p class="note" id="thgmsg" aria-live="polite"></p></div>' +
+      '</div>' +
+    '</div>' +
+
     '<div class="grps"><h4>Groups on this site</h4>' +
       '<p class="hint">For a bigger site: several main devices, each showing its own group of devices. Switch between groups at the top of the page. Zmanim settings are saved on every group.</p>' +
       '<ul id="gvl" class="dvl"></ul>' +
