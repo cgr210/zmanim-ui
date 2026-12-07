@@ -739,22 +739,38 @@ function cpopen(kind, i) {
     (d.sj || []).forEach(function (j) { if (j.fx) items.push({ j: j }); });
     (d.rj || []).forEach(function (r) { items.push({ r: r }); });
     label = "all " + items.length + " schedules";
-  } else if (kind === "j") { var j = d.sj[i]; items.push({ j: j }); label = "the " + j.t + " " + (j.a ? "On" : "Off") + " schedule (" + dtxt(j.d) + ")"; }
-  else { var r = d.rj[i]; items.push({ r: r }); label = "the " + rtxt(r) + " " + (r[2] ? "On" : "Off") + " schedule"; }
-  var ts = cptargets(d);
-  if (!ts.length) { msg("There's no other device or output to copy to."); return; }
-  CP = { d: d, items: items };
-  $("cplabel").textContent = "Copy " + label + " to";
-  $("cpto").innerHTML = '<option value="*">All other devices and outputs</option>' + ts.map(function (x) { return '<option value="' + DEVS.indexOf(x) + '">' + esc(x.name) + "</option>"; }).join("");
-  $("cpbox").hidden = false; msg("");
-  $("cpbox").scrollIntoView({ behavior: "smooth", block: "center" });
+  } else if (kind === "j") { var j = d.sj[i]; items.push({ j: j }); label = "the " + j.t + " " + (j.a === "sp" ? c10(j.sp) : j.a ? "On" : "Off") + " schedule (" + dtxt(j.d) + ")"; }
+  else { var r = d.rj[i]; items.push({ r: r }); label = "the " + rtxt(r) + " " + (typeof r[6] === "number" ? c10(r[6]) : r[2] ? "On" : "Off") + " schedule"; }
+  var all = cptargets(d);
+  if (!all.length) { msg("There's no other device or output to copy to."); return; }
+  msg("Checking the outputs");
+  // temperature schedules go only to temperature outputs, on/off schedules only to the others
+  Promise.all(all.map(cpkind)).then(function () {
+    var ts = all.filter(function (t) { return items.some(function (it) { return cpfits(it, t); }); });
+    if (!ts.length) { msg(cpmix(items) === 1 ? "There's no other temperature output to copy to." : "There's no other on/off output to copy to."); return; }
+    CP = { d: d, items: items };
+    $("cplabel").textContent = "Copy " + label + " to";
+    $("cpto").innerHTML = '<option value="*">All other ' + (cpmix(items) === 1 ? "temperature outputs" : cpmix(items) === 0 ? "on/off outputs" : "devices and outputs") + "</option>" +
+      ts.map(function (x) { return '<option value="' + DEVS.indexOf(x) + '">' + esc(x.name) + (x.thz ? " (temperature)" : "") + "</option>"; }).join("");
+    $("cpbox").hidden = false; msg(cpmix(items) === 2 ? "Temperature schedules go only to temperature outputs, on/off schedules only to the others." : "");
+    $("cpbox").scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+}
+function cptemp(it) { return it.j ? it.j.a === "sp" : typeof it.r[6] === "number"; }
+function cpfits(it, t) { return cptemp(it) === !!t.thz; }
+function cpmix(items) {                           // 0 all on/off, 1 all temperature, 2 both
+  var n = items.filter(cptemp).length; return n === items.length ? 1 : n ? 2 : 0;
+}
+function cpkind(t) {                              // is the target a temperature output? (its thermo settings exist)
+  if (t.thz !== undefined) return Promise.resolve(t.thz);
+  return rpcAt(t.base, "KVS.Get", { key: "thermo_z" + t.sw }).then(function (r) { t.thz = !!(r && r.value); }, function () { t.thz = false; });
 }
 function cpclose() { CP = null; $("cpbox").hidden = true; }
 function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 function cpgo() {
   if (!CP) return;
   var v = $("cpto").value, src = CP.d, items = CP.items;
-  var ts = v === "*" ? cptargets(src) : [DEVS[+v]];
+  var ts = (v === "*" ? cptargets(src) : [DEVS[+v]]).filter(function (t) { return items.some(function (it) { return cpfits(it, t); }); });
   var done = [], skipped = [], errs = [];
   msg("Copying");
   ts.reduce(function (p, t) {
@@ -763,6 +779,7 @@ function cpgo() {
       return loadSchedules(t).then(function () {
         var rj = (t.rj || []).slice(), newR = 0, q = Promise.resolve();
         items.forEach(function (it) {
+          if (!cpfits(it, t)) return;               // temperature only to temperature outputs, on/off only to the others
           if (it.r) {
             if (rj.some(function (x) { return same(x.slice(0, 4), it.r.slice(0, 4)); })) { skipped.push(t.name); return; }
             rj.push(it.r.slice()); newR++;
