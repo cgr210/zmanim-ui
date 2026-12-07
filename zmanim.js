@@ -1035,11 +1035,11 @@ function shGet(g, q) {                          // the Google Sheet's web app ->
 }
 function thChart(d) {
   var r = THR, el = $("thch"), s = d.sum, g = TH && TH.d === d && TH.st ? TH.st.gs : null;
-  $("thhint").textContent = r === "d" ? (g ? "Every 5 minutes, from the Google Sheet." : "Hourly, from the Shelly. With a Google Sheet (below) it's every 5 minutes.") :
-    r === "w" ? "Hourly, kept on the Shelly over restarts." : g ? "From the Google Sheet, in " + (r === "m" ? "2-hour" : g.r > 200 ? "12-hour" : "6-hour") + " steps." : "";
+  $("thhint").textContent = g ? (r === "d" ? "Every 5 minutes, from the Google Sheet." : "From the Google Sheet, in " + (r === "w" ? "1-hour" : r === "m" ? "2-hour" : g.r > 200 ? "12-hour" : "6-hour") + " steps.") :
+    r === "d" ? "Hourly, from the Shelly. With a Google Sheet (Settings) it's every 5 minutes." : r === "w" ? "Hourly, kept on the Shelly over restarts." : "";
   $("thrg-m").hidden = $("thrg-a").hidden = !g;
   if ((r === "m" || r === "a") && !g) { thRange("d"); return; }
-  if (r === "w" || (r === "d" && !g)) {         // from the Shelly: hourly points (thermo v1.5), or older formats
+  if (!g && (r === "w" || r === "d")) {         // from the Shelly: hourly points (thermo v1.5), or older formats
     thCmd(d, "hist=" + d.sw).then(function (h) {
       if (SEL !== d || THR !== r) return;
       var pts, t1, span = r === "w" ? 7 * 86400 : 86400, step;
@@ -1053,7 +1053,7 @@ function thChart(d) {
     return;
   }
   if (THG && THG.r === r && THG.dv === d && Date.now() - THG.at < 300000) return;   // sheet ranges: read again every 5 minutes
-  var days = r === "d" ? 1 : r === "m" ? 30 : g.r, size = r === "d" ? 300 : r === "m" ? 7200 : g.r > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000);
+  var days = r === "d" ? 1 : r === "w" ? 7 : r === "m" ? 30 : g.r, size = r === "d" ? 300 : r === "w" ? 3600 : r === "m" ? 7200 : g.r > 200 ? 43200 : 21600, T = (s && s.ts) || Math.floor(Date.now() / 1000);
   var t1 = Math.ceil(T / size) * size, t0 = t1 - days * 86400;
   el.innerHTML = '<p class="empty">Reading the Google Sheet</p>';
   shGet(g, "a=r&d=" + g.p + "&c=" + d.sw + "&f=" + t0 + "&st=" + size).then(function (j) {
@@ -1995,7 +1995,7 @@ document.getElementById("app").outerHTML =
           '<span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
         '<div id="thch" class="thch"></div><p class="hint" id="thhint"></p></div>' +
       '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
-        '<div class="row"><button onclick="osettings()">Probe, limits and Google Sheet settings</button></div>' +
+        '<div class="row"><button class="th-set" onclick="osettings()">&#9881; Probe, limits and Google Sheet settings</button></div>' +
       '</div></div>' +
     '</div>' +
   '</section>' +
