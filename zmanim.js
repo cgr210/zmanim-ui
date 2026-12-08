@@ -618,7 +618,7 @@ function tcard(d, i, tz, on, ready, setTxt, nextTxt, note) {
       '<span class="lamp" aria-hidden="true"></span><span class="dev-name">' + esc(d.name) + "</span></button>" +
     '<div class="dt-mid">' +
       '<div class="dt-now"><span class="dt-temp">' + (tz.t === null ? "&ndash;" : esc(c10(tz.t))) + "</span>" +
-        '<span class="dt-state">' + (tz.t === null ? "no reading" : tz.why ? "now" : tz.on ? "now, heating" : "now, idle") + (tz.sm ? '<br><span class="dt-sm">Shabbos mode</span>' : "") + "</span></div>" +
+        '<span class="dt-state">' + (tz.t === null ? "no reading" : (tz.sm ? (tz.tT && d.sum ? "at " + hm(tz.tT, d.sum.off) : "last reading") : "now") + (tz.why ? "" : tz.on ? ", heating" : ", idle")) + (tz.sm ? '<br><span class="dt-sm">Shabbos mode</span>' : "") + "</span></div>" +
       '<div class="tstep" role="group" aria-label="Set-point for ' + esc(d.name) + '">' +
         '<button class="tsb" onclick="tstep(' + i + ',-5)" aria-label="Lower the set-point">&minus;</button>' +
         '<span class="tsv" aria-live="polite">' + esc(c10(v)) + "</span>" +

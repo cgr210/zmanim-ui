@@ -50,9 +50,9 @@ let CFG={loc:"london",switchId:0,restoreOnBoot:true,refreshHrs:6,gh:"cgr210/zman
 //       mh heating hours before "heating too long" (0 = no limit)   m mode 1 = auto, 0 = off
 //   KVS thermo_sp<relay> = set-point x10, e.g. "370". Written by the schedules ("Set temperature"). Read every 10 s.
 //   + 10000 = Shabbos mode (v1.7), e.g. "10400" = 40.0 C in Shabbos mode: the heating changes only every 10 minutes on
-//   the clock (:00, :10 ...). At each tick it comes on, one reading is taken about 10 s later, and it goes off if the
-//   pool is at set-point + band; otherwise it stays on until the next tick. A reading never turns it on, so someone in
-//   the pool can't make it come on. Faults still turn it off at once.
+//   the clock (:00, :10 ...). The pool probe is read only then (the page shows "at 10:20"). At each tick the heating
+//   comes on, and if that one reading is at set-point + band it goes straight off again; otherwise it stays on until
+//   the next tick. A reading never turns it on, so someone in the pool can't make it come on. Faults still turn it off.
 //   When it changes, the time is kept in this script's storage (t<relay>), so the page can say "since 16:00".
 //   Override (v1.6), set with - / + on the page: storage o<relay> = {sp, u}: that set-point instead of the schedules'
 //   until unix time u (the next scheduled change), or until cancelled when u is 0. Kept over restarts.
@@ -253,7 +253,10 @@ function step() {
     let k = z.c, sw = Shelly.getComponentStatus("switch:" + c);
     if (sw && !!sw.output !== z.on) { z.on = !!sw.output; z.since = z.on && T ? T : 0; z.ren = NS; }   // switched by someone else
     if (z.on && !(NS - z.ren < 6)) { z.ren = NS; Shelly.call("Switch.Set", { id: c, on: true, toggle_after: 600 }); }   // renew the 10-minute flip-back
-    z.t = rd(k.p); z.o = rd(k.o); z.fl = flow(k.f);
+    let tk = Math.floor(T / 600);             // Shabbos mode: the pool probe is read only on the 10-minute clock
+    if (!z.sm) { z.t = rd(k.p); z.tT = 0; }
+    else if (z.tk !== undefined && z.tk !== tk) { z.t = rd(k.p); z.tT = T; }
+    z.o = rd(k.o); z.fl = flow(k.f);
     if (T && hist(z, c, T)) moved = true;
     let hasO = typeof k.o === "number" && k.o >= 0;
     if (!z.fault && hasO && z.o !== null && z.o >= k.mx) z.fault = "Outlet too hot";
@@ -272,16 +275,20 @@ function step() {
       else if (!z.fl) why = "No flow";
     }
     z.why = why;
-    if (why) { relay(c, false, 0); z.smr = 0; continue; }
     if (z.sm) {                               // Shabbos mode: only on the 10-minute clock, never straight from a reading
-      let tk = Math.floor(T / 600);
-      if (z.tk === undefined) z.tk = tk;      // just came into Shabbos mode: wait for the next tick
-      else if (z.tk !== tk) { z.tk = tk; relay(c, true, T); z.smr = NS + 1; }   // tick: on, read at the next step
-      else if (z.smr && NS >= z.smr) { z.smr = 0; if (z.t >= sp + k.h) relay(c, false, 0); }
+      if (z.tk === undefined) z.tk = tk;      // just came into Shabbos mode: nothing changes until the next tick
+      else if (z.tk !== tk) {                 // tick: the heating comes on, and the one reading just taken decides
+        z.tk = tk;
+        if (why) relay(c, false, 0);
+        else { relay(c, true, T); if (z.t >= sp + k.h) relay(c, false, 0); }
+        continue;
+      }
+      if (why) { relay(c, false, 0); continue; }
       if (z.on && k.mh && T - z.since > k.mh * 3600) { z.fault = "Heating too long (" + k.mh + " h)"; z.why = z.fault; relay(c, false, 0); }
       continue;
     }
-    z.tk = undefined; z.smr = 0;
+    z.tk = undefined;
+    if (why) { relay(c, false, 0); continue; }
     if (z.on) {
       if (z.t >= sp + k.h) relay(c, false, 0);
       else if (k.mh && T - z.since > k.mh * 3600) { z.fault = "Heating too long (" + k.mh + " h)"; z.why = z.fault; relay(c, false, 0); }
@@ -325,7 +332,7 @@ function thermoCmd(q) {
       ',"ss":' + nn(z.sp) + ',"ov":' + (z.ov ? '{"sp":' + nn(z.ov.sp) + ',"u":' + nn(z.ov.u) + "}" : "null") +
       ',"lo":' + nn(z.c.lo) + ',"hi":' + nn(z.c.hi) + ',"spT":' + nn(z.spT || 0) + ',"on":' + (z.on ? "true" : "false") +
       ',"fl":' + (z.fl === true ? "true" : z.fl === false ? "false" : nn(z.fl)) + ',"why":' + qs(z.why) + ',"f":' + qs(z.fault) +
-      ',"sm":' + (z.sm ? 1 : 0) + ',"run":' + (z.on && z.since && T ? T - z.since : 0) + "}";
+      ',"sm":' + (z.sm ? 1 : 0) + ',"tT":' + (z.tT || 0) + ',"run":' + (z.on && z.since && T ? T - z.since : 0) + "}";
   }
   o += '],"sen":['; n = 0;
   for (let id = 100; id < 110; id++) { let s = Shelly.getComponentStatus("temperature:" + id); if (s) o += (n++ ? "," : "") + "[" + id + "," + nn(s.tC) + "]"; }
