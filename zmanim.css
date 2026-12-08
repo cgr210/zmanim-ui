@@ -345,3 +345,4 @@ input[type=number] { width: 84px; }
 .sprev-t [lang="he"] { font-size: 15px; }
 .sprev-t td:first-child { white-space: nowrap; }
 .row button.th-set { border-color: var(--off); font-weight: 600; color: var(--text); }
+.dt-sm { font-weight: 700; color: var(--text); }
