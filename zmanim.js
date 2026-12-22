@@ -457,6 +457,9 @@ function chExpand(d, s) {                        // first reply from a multi-rel
   return add.reduce(function (p, x) { return p.then(function () { return refreshDev(x, true); }); },
     loadSchedules(d).then(function () { render(d); }).catch(function () {}));
 }
+// "Skip" on a schedule: script v8.8 and later skips Yom Tov only, older scripts Shabbos too
+function ytOnly(d) { return !!(d && d.sum && d.sum.v >= 88); }
+function skDays(d) { return ytOnly(d) ? "Yom Tov" : "Shabbos/Yom Tov"; }
 // upcoming events for a device: zmanim events from the script + its fixed-time schedules, next 7 days
 function upcoming(d) {
   var s = d.sum; if (!s || s.ts === undefined) return [];
@@ -464,6 +467,11 @@ function upcoming(d) {
   var win = [], st = s.holy ? s.ts : null, paused = s.paused || [];
   s.next.forEach(function (e) { if (e[4] === 1 && st === null) st = e[3]; else if (e[4] === 2 && st !== null) { win.push([st, e[3]]); st = null; } });
   if (st !== null) win.push([st, Infinity]);
+  if (ytOnly(d)) {                                // v8.8: skipped on Yom Tov only
+    win = []; st = s.yt ? s.ts : null;
+    s.next.forEach(function (e) { if (!e[4]) return; if (e[4] === 1 && e[6]) { if (st === null) st = e[3]; } else if (st !== null) { win.push([st, e[3]]); st = null; } });
+    if (st !== null) win.push([st, Infinity]);
+  }
   (d.sj || []).forEach(function (j) {
     if (!j.t || j.a === null || !(j.en || paused.indexOf(j.id) >= 0)) return;
     var sec = +j.t.slice(0, 2) * 3600 + +j.t.slice(3) * 60, day0 = Math.floor((s.ts + O(s.ts, s.off)) / 86400);
@@ -471,7 +479,7 @@ function upcoming(d) {
       var day = day0 + k; if (j.d.indexOf((day + 4) % 7) < 0) continue;
       var t = wall(day * 86400 + sec, s.off); if (t <= s.ts || t > end) continue;
       var skip = (d.sk || []).indexOf(j.id) >= 0 && win.some(function (w) { return t >= w[0] && t < w[1]; });
-      list.push({ t: t, on: j.a === "sp" ? null : j.a, sp: j.a === "sp" ? j.sp : undefined, sm: j.a === "sp" && j.sm, why: skip ? "Schedule, skipped for Shabbos/Yom Tov" : "Schedule", kind: 0, skip: skip });
+      list.push({ t: t, on: j.a === "sp" ? null : j.a, sp: j.a === "sp" ? j.sp : undefined, sm: j.a === "sp" && j.sm, why: skip ? "Schedule, skipped for " + skDays(d) : "Schedule", kind: 0, skip: skip });
     }
   });
   // hide a zman's information line when a zman schedule already switches near it
@@ -723,13 +731,13 @@ function slist() {
   (d.sj || []).forEach(function (j, i) {
     var p = paused.indexOf(j.id) >= 0, skip = d.sk.indexOf(j.id) >= 0;
     var what = j.a === "sp" ? spTxt(j.sp, j.sm) : j.a !== null ? (j.a ? "On" : "Off") : (j.m === "Shelly.Update" ? "Firmware update" : esc(j.m || "Other action"));
-    var tags = (skip ? '<span class="tag">Skips Shabbos/Yom Tov</span>' : "") + (p ? '<span class="tag">Paused now</span>' : "") + itag(d, j.ia);
+    var tags = (skip ? '<span class="tag">Skips ' + skDays(d) + "</span>" : "") + (p ? '<span class="tag">Paused now</span>' : "") + itag(d, j.ia);
     var body = '<span class="sch-when">' + (j.t || "Custom") + "</span>" +
         '<span class="sch-what ' + (j.a === null ? "" : j.a ? "on" : "off") + '">' + what + "</span>" +
         '<span class="sch-days">' + (j.t ? dtxt(j.d) : esc(j.ts)) + "</span>" + (tags ? '<span class="sch-tags">' + tags + "</span>" : "");
     h += '<li class="sch' + (j.en || p ? "" : " off") + '">' +
       (j.fx ? '<button class="sch-main" onclick="sedit(' + i + ')" aria-label="Edit ' + esc(j.t + " " + what) + '">' + body + '<span class="sch-go" aria-hidden="true"></span></button>'
-            : '<div class="sch-main">' + body + '<span class="sch-ctl"><button onclick="sktog(' + i + ')">' + (skip ? "Run on Shabbos" : "Skip Shabbos") + '</button><button onclick="sdel(' + i + ')">Delete</button></span></div>') +
+            : '<div class="sch-main">' + body + '<span class="sch-ctl"><button onclick="sktog(' + i + ')">' + (skip ? "Run on " : "Skip ") + (ytOnly(d) ? "Yom Tov" : "Shabbos") + '</button><button onclick="sdel(' + i + ')">Delete</button></span></div>') +
       tgl(j.en || p, "sen(" + i + ")", (j.t || "Schedule") + " schedule active", false, true) + "</li>";
   });
   (d.rj || []).forEach(function (r, i) {
@@ -1246,6 +1254,7 @@ function sform() {
   }
   if (SEL && SEL.thz) { var lm = thLim(SEL.thc); $("sact").min = lm.lo / 10; $("sact").max = lm.hi / 10; }
   ishow();
+  $("sskt").textContent = ytOnly(SEL) ? "Skip on Yom Tov" : "Skip on Shabbos and Yom Tov"; $("sskh").hidden = !ytOnly(SEL);
   $("fx").hidden = tg > 0; $("zm").hidden = tg === 0;
   $("smn").hidden = $("sof").value === "0";
   var opts = tg === 2 ? FL.slice(0, 3) : FL, cur = $("sfl").value;
@@ -1675,6 +1684,9 @@ function wk(n) {
     var win = [], st = null;                       // Shabbos / Yom Tov: from candle lighting to havdalah
     z.forEach(function (e) { if (e.kind === 1 && st === null) st = e.t; else if (e.kind === 2 && st !== null) { win.push([st, e.t]); st = null; } });
     if (st !== null) win.push([st, Infinity]);
+    var ytw = []; st = null;                       // Yom Tov only
+    z.forEach(function (e) { if (e.kind === 1 && e.r.yt) { if (st === null) st = e.t; } else if (st !== null) { ytw.push([st, e.t]); st = null; } });
+    if (st !== null) ytw.push([st, Infinity]);
     var a = wallIn(sun, L.tz), b = wallIn(sun + 7 * 86400, L.tz), items = [];
     z.forEach(function (e) {
       if (e.t < a || e.t >= b) return;
@@ -1702,8 +1714,8 @@ function wk(n) {
           if (j.d.indexOf(k) < 0) continue;
           var t = wallIn(sun + k * 86400 + sec, L.tz);
           if (!win.some(function (w) { return t >= w[0] && t < w[1]; })) continue;
-          var skip = (d.sk || []).indexOf(j.id) >= 0;
-          items.push({ t: t, on: j.a, skip: skip, warn: !skip, why: d.name + ": " + j.t + " schedule" + (skip ? ", skipped for Shabbos/Yom Tov" : ", runs on Shabbos/Yom Tov (not set to skip)") });
+          var tick = (d.sk || []).indexOf(j.id) >= 0, isYt = ytw.some(function (w) { return t >= w[0] && t < w[1]; }), skip = tick && (isYt || !ytOnly(d));
+          items.push({ t: t, on: j.a, skip: skip, warn: !skip, why: d.name + ": " + j.t + " schedule" + (skip ? ", skipped for " + skDays(d) : isYt ? ", runs on Yom Tov (not set to skip)" : tick ? ", runs on Shabbos (Skip is for Yom Tov only)" : ", runs on Shabbos") });
         }
       });
     });
@@ -1856,14 +1868,16 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
+function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 88 -> v8.8
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
     var nm = d.base ? (d.dname || "") : (DEVS[0].dname || "");
     var chs = d.multi && d.sum && d.sum.chs ? d.sum.chs.map(function (c) { return { sw: c[0], name: c[1] || "", orig: c[1] || "" }; }) : [];
-    return { ip: d.ip || "", oip: d.ip || "", mac: d.mac || "", name: nm, orig: nm, self: !d.base, chs: chs };
+    return { ip: d.ip || "", oip: d.ip || "", mac: d.mac || "", name: nm, orig: nm, self: !d.base, chs: chs, v: verTxt(d) };
   });
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
+      (e.v ? '<span class="dv-v" title="Script version">' + e.v + "</span>" : "") +
       (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()">' +
         '<button onclick="ddel(' + i + ')">Remove</button>' +
@@ -2003,7 +2017,8 @@ document.getElementById("app").outerHTML =
       '<div class="form" id="sform" hidden><h4 id="sft">New schedule</h4>' +
         '<label>When<select id="stg" onchange="sform()"><option value="0">At a fixed time</option><option value="1">At candle lighting</option><option value="2">At havdalah</option></select></label>' +
         '<div id="fx"><label>Time<input type="time" id="stm" value="07:00"></label><div class="days" id="days" role="group" aria-label="Days"></div>' +
-          '<label class="check"><input type="checkbox" id="ssk">Skip on Shabbos and Yom Tov</label></div>' +
+          '<label class="check"><input type="checkbox" id="ssk"><span id="sskt">Skip on Yom Tov</span></label>' +
+          '<p class="hint isub" id="sskh">From candle lighting until havdalah on Yom Tov. It still runs on an ordinary Shabbos. To stop that, leave out Sat (and Fri for evening times) and use schedules at candle lighting and havdalah.</p></div>' +
         '<div id="zm" hidden><label>Timing<span class="pair"><select id="sof" onchange="sform()"><option value="0">At the time</option><option value="-1">Minutes before</option><option value="1">Minutes after</option></select>' +
           '<input type="number" id="smn" min="1" max="180" value="10" aria-label="Minutes" oninput="spv()"></span></label>' +
           '<label>Applies to<select id="sfl" onchange="spv()"></select></label><div id="sprev" class="sprev" aria-live="polite"></div></div>' +

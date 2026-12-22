@@ -179,6 +179,7 @@ input[type=number] { width: 84px; }
 .dv { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
 .dv input { flex: 1; min-width: 0; }
 .dv-self { flex: 1; color: var(--muted); }
+.dv-v { flex: none; color: var(--muted); }
 
 @media (max-width: 420px) {
   .hero-time { font-size: 56px; }

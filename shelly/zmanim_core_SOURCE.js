@@ -22,7 +22,7 @@ let CFG = {
     rtMins: 72,           // Rabbeinu Tam: minutes after sunset
     // what happens at candle lighting / havdalah is set by zman schedules on the web page
     // (KVS "zmanim_rules": [[type 1=candle 2=havdalah, offset min, on 1/0, filter 0=all 1=Shabbos 2=YT 3=first night, enabled 1/0, press rule (optional, see zmanim_ia), set-point x10 (optional: sets the temperature instead of switching)], ...])
-    pauseSchedules: true  // unused: skipping on Shabbos/YT is now set per schedule on the web page
+    pauseSchedules: true  // unused: skipping on Yom Tov is now set per schedule on the web page
   }
 };
 
@@ -261,15 +261,15 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.made = made; d.ch = c; d.chs = []; d.v = 87;   // v8.5: input presses, v8.6: temperature set-points
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 88;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt)
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);
   }
   for (let i = 0; i < events.length; i++) {
     if (events[i].ch !== undefined && events[i].ch !== c) continue;
-    if (events[i].t > n) d.next.push([fmtShort(events[i].t), events[i].on, events[i].why, events[i].t, events[i].kind || 0, events[i].sp]);
-    else if (events[i].kind) d.holy = events[i].kind === 1;
+    if (events[i].t > n) d.next.push([fmtShort(events[i].t), events[i].on, events[i].why, events[i].t, events[i].kind || 0, events[i].sp, events[i].yt ? 1 : 0]);
+    else if (events[i].kind) { d.holy = events[i].kind === 1; d.yt = !!events[i].yt; }
   }
   let hs = HS[c] || [];
   for (let i = hs.length - 1; i >= 0; i--)
@@ -368,13 +368,14 @@ let savedSched = "";
 function saveSched() {
   let n = now(), start = 0;
   for (let i = 0; i < events.length; i++) if (events[i].t <= n) start = i;
+  for (let i = start; i >= 0; i--) if (events[i].kind && events[i].t <= n) { start = i; break; }   // v8.8: from the last candle lighting / havdalah, so a restart knows if it's Yom Tov
   if (!events.length) return;
   let base = events[start].t, a = ["v4", offsetSec, base];
   for (let i = start; i < events.length; i++) {
     if (JSON.stringify(a).length + 12 > KVS_MAX) break;
     let e = events[i];
     if (e.sp !== undefined) continue;          // set-points aren't cached (the thermo script keeps the last one)
-    a.push((e.t - base) * 64 + (e.on === null ? 0 : e.ch) * 16 + (e.on === null ? (e.kind || 0) : (e.ty || 0)) * 4 + (e.on === null ? 2 : (e.on ? 1 : 0)));
+    a.push((e.t - base) * 64 + (e.on === null ? (e.yt ? 1 : 2) : e.ch) * 16 + (e.on === null ? (e.kind || 0) : (e.ty || 0)) * 4 + (e.on === null ? 2 : (e.on ? 1 : 0)));
   }
   let str = JSON.stringify(a);
   if (str === savedSched) return;           // avoid needless flash writes
@@ -382,14 +383,18 @@ function saveSched() {
   call("KVS.Set", { key: "zmanim_sched", value: str });
 }
 
-// --- pause the device's own schedules during Shabbos / Yom Tov ---
+// --- pause the device's own schedules during Yom Tov ---
+// v8.8: Yom Tov only, as on the PLC (Shabbos has the weekday buttons and candle lighting / havdalah schedules).
+// From candle lighting (or Yom Tov night) that begins a Yom Tov day, until havdalah or until candle lighting
+// for a Shabbos that isn't Yom Tov. Yom Tov that falls on Shabbos is Yom Tov.
 let paused = [];   // schedule ids this script disabled (persisted)
 call("KVS.Get", { key: "zmanim_paused" }, function (r, e) {
   if (e === 0 && r && r.value) { try { paused = JSON.parse(r.value); } catch (x) { } }
 });
 function savePaused() { call("KVS.Set", { key: "zmanim_paused", value: JSON.stringify(paused) }); }
-// only schedules ticked "Skip on Shabbos/YT" on the web page (KVS "zmanim_skip": list of schedule ids)
-let holyNow = false;
+// only schedules ticked "Skip on Yom Tov" on the web page (KVS "zmanim_skip": list of schedule ids)
+let holyNow = false;   // Shabbos or Yom Tov (input presses)
+let ytNow = false;     // Yom Tov (skipped schedules)
 function pauseSchedules() {
   call("KVS.Get", { key: "zmanim_skip" }, function (k, ke) {
    let skip = [];
@@ -397,7 +402,7 @@ function pauseSchedules() {
    if (!skip.length) return;
    call("Schedule.List", {}, function (r, e) {
     if (e !== 0 || !r || !r.jobs) { print("Schedule.List failed"); return; }
-    if (!holyNow) return;   // havdalah already passed while this was running
+    if (!ytNow) return;   // Yom Tov already over while this was running
     let ch = false;
     for (let i = 0; i < r.jobs.length; i++) {
       let j = r.jobs[i];
@@ -420,14 +425,30 @@ function resumeSchedules() {
   paused = [];
   savePaused();
 }
-function holyAction(kind) {
-  if (kind) holyNow = kind === 1;
-  if (kind === 1) pauseSchedules();
-  else if (kind === 2) resumeSchedules();
+function holyAction(e) {
+  if (!e.kind) return;
+  holyNow = e.kind === 1; ytNow = holyNow && !!e.yt;
+  if (ytNow) pauseSchedules(); else resumeSchedules();
 }
 
 // temperature set-point for the thermo script (KVS thermo_sp<relay>, degrees x10) - zman schedules with "Set temperature"
-function setSp(c, v, why) { print("Set-point " + c + " -> " + v / 10 + " C  " + why); call("KVS.Set", { key: "thermo_sp" + c, value: "" + v }); }
+// v8.8: the thermo script looks at it every 10 s, which could be after candle lighting: it is told to look at once
+function setSp(c, v, why) { print("Set-point " + c + " -> " + v / 10 + " C  " + why); call("KVS.Set", { key: "thermo_sp" + c, value: "" + v }, thNow); }
+let thB = false, thA = false;                   // busy telling it / again afterwards
+function thNow() {
+  if (thB) { thA = true; return; }
+  thB = true;
+  call("Script.List", {}, function (r, e) {     // whichever other running script has thermoCmd; none: nothing happens
+    let l = (e === 0 && r && r.scripts) || [], n = 0;
+    for (let i = 0; i < l.length; i++) {
+      if (!l[i].running || l[i].id === Shelly.getCurrentScriptId()) continue;
+      n++;
+      call("Script.Eval", { id: l[i].id, code: 'typeof thermoCmd==="function"?(thermoCmd("reload"),1):0' }, function () { n--; if (!n) thEnd(); });
+    }
+    if (!n) thEnd();
+  });
+}
+function thEnd() { thB = false; if (thA) { thA = false; thNow(); } }
 function initRestore() {
   first = false;
   let n = now();
@@ -443,7 +464,7 @@ function initRestore() {
   }
   let lastHoly = null;
   for (let i = 0; i < events.length; i++) if (due(events[i]) <= n && events[i].kind) lastHoly = events[i];
-  if (lastHoly) holyAction(lastHoly.kind);
+  if (lastHoly) holyAction(lastHoly);
   else resumeSchedules();
   lastT = n;
 }
@@ -465,9 +486,9 @@ function retry() {
         if (!v4 && a[0] !== "v3") return;
         offsetSec = a[1];
         for (let i = 3; i < a.length; i++)
-          { let k = Math.floor(a[i] / 4) % 4, mk = a[i] % 4 === 2;   // markers: k = kind; switching events: k = timing side
+          { let k = Math.floor(a[i] / 4) % 4, mk = a[i] % 4 === 2, m = v4 ? Math.floor(a[i] / 16) % 4 : 0;   // markers: k = kind, m = 1 Yom Tov begins, 2 not (0: saved before v8.8, not known: taken as Yom Tov, as it was then); switching events: k = timing side, m = relay
           list.push({ t: a[2] + Math.floor(a[i] / (v4 ? 64 : 16)), on: mk ? null : a[i] % 4 === 1,
-                      kind: mk ? k : 0, ty: mk ? (k === 2 ? 2 : 1) : k, ch: v4 ? Math.floor(a[i] / 16) % 4 : CH[0], why: "cached schedule" }); }
+                      kind: mk ? k : 0, ty: mk ? (k === 2 ? 2 : 1) : k, yt: mk && k === 1 && m !== 2, ch: mk ? undefined : (v4 ? m : CH[0]), why: "cached schedule" }); }
       } catch (x) { return; }
       if (!list.length) return;
       events = list;
@@ -536,11 +557,12 @@ function refresh() {
         // candle lighting: sunset minus N. Second night of Yom Tov / Yom Tov after Shabbos: no candle lighting time,
         // the havdalah time of the day that's ending is used ("Yom Tov night"). Havdalah: per havdalah setting.
         let t0 = (type === 1 && mode === 0) ? f[1] - f[1] % 60 - h.candleMins * 60 : havTime(f);
-        if (!t0 || t0 < lo || t0 > hi) continue;
+        if (!t0 || t0 < lo - 14400 || t0 > hi) continue;   // v8.8: 4 hours more, as candle lighting to havdalah is longer than a day
         let name = type === 2 ? "Havdalah" : (mode === 0 ? "Candle lighting" : "Yom Tov night");
         let ty = (type === 1 && mode === 0) ? 1 : 2;   // 1 = never late (candle lighting), 2 = never early (tzeis)
         // marker: drives the schedule pause/resume and shows the zman in Next
-        list.push({ t: t0, on: null, why: name + (memo ? " - " + memo : ""), kind: type, ty: ty });
+        list.push({ t: t0, on: null, why: name + (memo ? " - " + memo : ""), kind: type, ty: ty, yt: type === 1 && ytd });
+        if (t0 < lo) continue;
         for (let ci = 0; ci < CH.length; ci++) {
           let rules = R[CH[ci]];
           for (let k = 0; k < rules.length; k++) {
@@ -593,7 +615,7 @@ function tick() {
   if (!t || first) return;
   if (ET !== null) { Timer.clear(ET); ET = null; }
   for (let i = 0; i < events.length; i++) {
-    if (due(events[i]) > lastT && due(events[i]) <= t) { if (events[i].on !== null) { setOut(events[i].ch, events[i].on, events[i].why); zmIa(events[i].ch, events[i].ia); } if (events[i].sp !== undefined) setSp(events[i].ch, events[i].sp, events[i].why); holyAction(events[i].kind); }
+    if (due(events[i]) > lastT && due(events[i]) <= t) { if (events[i].on !== null) { setOut(events[i].ch, events[i].on, events[i].why); zmIa(events[i].ch, events[i].ia); } if (events[i].sp !== undefined) setSp(events[i].ch, events[i].sp, events[i].why); holyAction(events[i]); }
   }
   lastT = t;
   let nx = 0;                                   // the next event within 35 s: a timer for its exact second
@@ -609,7 +631,7 @@ function tick() {
 function tick2(t, upto) {                       // run everything due up to 'upto' now (only candle-side events end here)
   for (let i = 0; i < events.length; i++) {
     let e = events[i], d = due(e);
-    if (d > t && d <= upto) { if (e.on !== null) { setOut(e.ch, e.on, e.why); zmIa(e.ch, e.ia); } if (e.sp !== undefined) setSp(e.ch, e.sp, e.why); holyAction(e.kind); }
+    if (d > t && d <= upto) { if (e.on !== null) { setOut(e.ch, e.on, e.why); zmIa(e.ch, e.ia); } if (e.sp !== undefined) setSp(e.ch, e.sp, e.why); holyAction(e); }
   }
 }
 
