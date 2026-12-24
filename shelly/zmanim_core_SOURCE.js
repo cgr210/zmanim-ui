@@ -3,7 +3,7 @@
 // Data: Hebcal.com APIs (CC BY 4.0, credit Hebcal.com)
 
 let CFG = {
-  loc: "london",          // times file: times/<loc>.csv in the GitHub repo (made daily by the GitHub job)
+  loc: "london_precise",  // times file: times/<loc>.csv in the GitHub repo (made daily by the GitHub job)
   switchId: 0,            // relay/output id
   restoreOnBoot: true,    // after reboot, apply the state of the most recent past event
   refreshHrs: 6,          // re-download data every N hours
@@ -17,7 +17,7 @@ let CFG = {
     enabled: true,
     israel: false,        // true = Israel schedule (1-day YT)
     candleMins: 15,       // candle lighting = sunset (seconds dropped) minus N
-    havMode: 1,           // Motzei: 0 = Geonim, 1 = Rabbeinu Tam (never less than Geonim + 8 min), 2 = London (Kedassia luach)
+    havMode: 2,           // Motzei: 0 = Geonim (8.5 deg), 2 = Rabbeinu Tam (72) by the Kedassia rules; 1 = older Rabbeinu Tam setting, kept for devices that still have it
     geo: 0,               // Geonim: 0 = 8.5 deg, 1 = 7.08 deg, 2 = 6 deg, or minutes after sunset (42 / 50 / 60)
     rtMins: 72,           // Rabbeinu Tam: minutes after sunset
     // what happens at candle lighting / Motzei is set by zman schedules on the web page
@@ -261,7 +261,7 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 89;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah"
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 90;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah"
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);
@@ -320,7 +320,7 @@ function setCfg(q) {
     if (hh >= 72) { o.hm = 1; o.g = 0; o.rt = hh; } else { o.hm = 0; o.g = hh; o.rt = CFG.holy.rtMins; }
   }
   if (o.c === null || o.c < 0 || o.c > 60) return "Candle lighting must be 0-60";
-  if (o.hm !== 0 && o.hm !== 1 && o.hm !== 2) return "Motzei must be Geonim, Rabbeinu Tam or London (Kedassia)";
+  if (o.hm !== 0 && o.hm !== 1 && o.hm !== 2) return "Motzei must be Geonim or Rabbeinu Tam";
   if (o.g === null || !okGeo(o.g)) return "Geonim setting not valid";
   if (o.rt === null || o.rt < 60 || o.rt > 120) return "Rabbeinu Tam must be 60-120 minutes";
   let l = qv(q, "l");
@@ -514,7 +514,7 @@ function havTime(f) {                           // f = parsed v2 line
   let gt = g >= 42 ? sun + g * 60 : f[2 + g];    // Geonim: minutes after sunset, or 8.5 / 7.08 / 6 degrees
   if (!gt) return 0;
   gt = r24(gt);
-  if (h.havMode !== 1) return gt;
+  if (h.havMode !== 1) return g === 0 ? up60(f[2]) : gt;   // v9.0: Geonim (8.5 deg) is never early, as on the PLC
   let rt = r24(sun + h.rtMins * 60);
   return rt < gt + 480 ? gt + 480 : rt;         // Rabbeinu Tam: at least 8 minutes after the Geonim
 }

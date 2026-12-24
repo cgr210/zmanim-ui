@@ -531,7 +531,7 @@ function hyear() {
   var d = DEVS[0], cf = cfgOf(d); if (!cf) return;
   HYL = true;
   hebcalLib().then(function (hc) {
-    var L = locById(cf.l) || { id: "london", lat: 51.50853, lon: -0.12574, tz: "Europe/London" }, now = new Date();
+    var L = locById(cf.l) || { id: "london_precise", name: "London", lat: 51.6, lon: -0.1, tz: "Europe/London" }, now = new Date();
     var rows = zrows(hc, L, new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1), new Date(now.getFullYear() + 1, now.getMonth(), now.getDate()));
     var c = cf.c || 0, ts = d.sum.ts;
     HYEAR = rows.map(function (r) {
@@ -1352,18 +1352,25 @@ var GH = (function () {                         // "user/repo" this page was loa
 })();
 var RAW = "https://raw.githubusercontent.com/" + GH + "/main/";
 var GEO = { 0: "nightfall 8.5°", 1: "nightfall 7.08°", 2: "nightfall 6°", 42: "42 min after sunset", 50: "50 min after sunset", 60: "60 min after sunset" };
-function havText(c) { return c.hm === 2 ? "London luach (73 min, or 8.5\u00b0 + 8)" : c.hm === 1 ? "Rabbeinu Tam " + c.rt + " min" : "Geonim, " + (GEO[c.g] || c.g); }
+// Two choices, as on the PLC (Dec 2026): hm 0 = Geonim (8.5 deg), hm 2 = Rabbeinu Tam (72), by the Kedassia rules.
+// A device can still hold an older setting (hm 1, or another Geonim time): it keeps it until the next Save.
+function havOld(c) { return c.hm === 1 || (c.hm === 0 && c.g !== 0); }
+function havText(c) {
+  return c.hm === 2 ? "Rabbeinu Tam (72)" : c.hm === 1 ? "Rabbeinu Tam, " + c.rt + " min (older setting)" :
+    c.g === 0 ? "Geonim (8.5\u00b0)" : "Geonim, " + (GEO[c.g] || c.g) + " (older setting)";
+}
 var LOCS = [], NEWLOC = null, ZFILLED = false, ZDIRTY = false, ZPOLL = null;
 
+// Removed locations: tools/make-times.mjs gives these ids the times of the one that stayed, so a Shelly still set to one is right
+function locId(l) { return !l || l === "london" || l === "new-london-test" ? "london_precise" : l; }
 // a device's zmanim settings. Script v8.2 has only h (minutes after sunset, 0 = 8.5 deg) and no rounding rules.
 function cfgOf(d) {
   var c = d.sum && d.sum.cfg; if (!c) return null;
-  if (typeof c.hm === "number") return { c: c.c, hm: c.hm, g: c.g, rt: c.rt, l: c.l || "london", old: false };
-  return { c: c.c, hm: c.h >= 72 ? 1 : 0, g: c.h >= 72 ? 0 : c.h, rt: c.h >= 72 ? c.h : 72, l: c.l || "london", old: true };
+  if (typeof c.hm === "number") return { c: c.c, hm: c.hm, g: c.g, rt: c.rt, l: locId(c.l), old: false };
+  return { c: c.c, hm: c.h >= 72 ? 1 : 0, g: c.h >= 72 ? 0 : c.h, rt: c.h >= 72 ? c.h : 72, l: locId(c.l), old: true };
 }
-function sameCfg(a, b) { return a.c === b.c && a.hm === b.hm && a.g === b.g && (a.hm !== 1 || a.rt === b.rt) && a.l === b.l; }
-function zform() { return { c: Math.round(+$("zc").value), hm: +$("zhm").value, g: +$("zg").value, rt: +$("zrt").value }; }
-function zhv() { var m = $("zhm").value; $("zrtl").hidden = m !== "1"; $("zgl").hidden = m === "2"; $("zlh").hidden = m !== "2"; }
+function sameCfg(a, b) { return a.c === b.c && a.hm === b.hm && (a.hm === 2 || a.g === b.g) && (a.hm !== 1 || a.rt === b.rt) && a.l === b.l; }
+function zform() { return { c: Math.round(+$("zc").value), hm: +$("zhm").value, g: 0, rt: 72 }; }
 function locById(id) {
   if (NEWLOC && NEWLOC.id === id) return NEWLOC;
   for (var i = 0; i < LOCS.length; i++) if (LOCS[i].id === id) return LOCS[i];
@@ -1371,7 +1378,7 @@ function locById(id) {
 }
 function locName(id) { var L = locById(id); return L ? (L.name || L.id) : id; }
 function zloc() {                               // the location chosen in the form
-  return locById($("zl").value) || LOCS[0] || { id: "london", name: "London", lat: 51.50853, lon: -0.12574, tz: "Europe/London" };
+  return locById($("zl").value) || LOCS[0] || { id: "london_precise", name: "London", lat: 51.6, lon: -0.1, tz: "Europe/London" };
 }
 function fetchLocs() {
   // GitHub's API first: it isn't cached, so a location added a minute ago is there. Then the plain file (cached up to ~5 min).
@@ -1395,7 +1402,7 @@ function loadLocs() {
     .catch(function (e) { $("zlmsg").textContent = "Couldn't load the list of locations from GitHub (" + e.message + ")"; });
 }
 function zlocs() {                              // fill the Location list, keeping the current choice
-  var cur = $("zl").value || ((DEVS[0] && cfgOf(DEVS[0])) || {}).l || "london", list = LOCS.slice();
+  var cur = $("zl").value || ((DEVS[0] && cfgOf(DEVS[0])) || {}).l || "london_precise", list = LOCS.slice();
   if (NEWLOC) list.push(NEWLOC);
   if (!locById(cur)) list.push({ id: cur, name: cur + " (not in locations.json)" });
   $("zl").innerHTML = list.map(function (L) {
@@ -1405,7 +1412,7 @@ function zlocs() {                              // fill the Location list, keepi
   $("zl").value = cur;
   if ($("zdl")) $("zdl").innerHTML = LOCS.map(function (L) { return '<option value="' + esc(L.id) + '">' + esc((L.name || L.id) + " (" + L.id + ")") + "</option>"; }).join("");
 }
-function zfill(c) { $("zc").value = c.c; $("zhm").value = c.hm; $("zg").value = c.g; $("zrt").value = c.rt; zhv(); if (locById(c.l)) $("zl").value = c.l; else { zlocs(); $("zl").value = c.l; } }
+function zfill(c) { $("zc").value = c.c; $("zhm").value = c.hm === 0 ? 0 : 2; if (locById(c.l)) $("zl").value = c.l; else { zlocs(); $("zl").value = c.l; } }
 function zchanged() { ZDIRTY = true; $("zmsg").textContent = ""; if ($("zweek").open) wk(0); if ($("zdayf") && $("zdayf").open) zday(); }
 
 // summary line + warnings; called whenever a device's status comes in
@@ -1420,7 +1427,8 @@ function zshow() {
     if (!sameCfg(c, c0)) diff.push((d.devName || d.name) + " (" + locName(c.l) + ", " + c.c + " min, Motzei " + havText(c) + ")");
     if (c.old) old.push(d.devName || d.name);
   });
-  var w = [];
+  var w = [], ho = DEVS.filter(function (d) { var c = cfgOf(d); return c && !d.dead && !d.sub && havOld(c); });
+  if (ho.length) w.push("Older Motzei setting on " + ho.map(function (d) { return (d.devName || d.name) + " (" + havText(cfgOf(d)) + ")"; }).join(", ") + ". Choose above and save to change it.");
   if (diff.length) w.push("Not the same on every device: " + diff.join("; ") + ". Save to make them match.");
   if (old.length) w.push(old.join(", ") + (old.length > 1 ? " have" : " has") + " the older script (v8.2): London only, Hebcal's rounding instead of yours, no 8-minute rule and no 7.08° / 6°. Update to the latest script.");
   $("zwarn").textContent = w.join(" ");
@@ -1444,9 +1452,9 @@ function zsave() {
       return devs.reduce(function (p, d) {
         return p.then(function () {
           var cf = cfgOf(d);
-          if (cf && cf.old && L.id !== "london") { errs.push(d.name + ": needs the latest script (v8.4) for another location"); return; }
-          if (cf && cf.old && F.hm === 0 && F.g < 42 && F.g !== 0) { errs.push(d.name + ": needs the latest script (v8.4) for " + GEO[F.g]); return; }
-          var q = cf && cf.old ? "&h=" + (F.hm === 1 ? F.rt : F.g)                 // v8.2: minutes after sunset, 0 = 8.5 deg
+          if (cf && cf.old && L.id !== "london_precise") { errs.push(d.name + ": needs the latest script (v8.4) for another location"); return; }
+          if (cf && cf.old && F.hm === 2) { errs.push(d.name + ": needs the latest script for Rabbeinu Tam (72)"); return; }
+          var q = cf && cf.old ? "&h=0"                 // v8.2: 0 = 8.5 deg
                                : "&hm=" + F.hm + "&g=" + F.g + "&rt=" + F.rt + "&l=" + encodeURIComponent(L.id);
           if (d.core === undefined) { errs.push(d.name + ": zmanim script not found"); return; }
           return core(d, "set=1&c=" + c + q + "&il=0&ps=1")
@@ -1647,16 +1655,18 @@ function zrows(hc, L, start, end) {
 // Rabbeinu Tam never less than 8 minutes after the Geonim. $S/$G/$R in "how" = sunset / Geonim / Rabbeinu Tam times.
 function r24(t) { var x = t % 60; return x <= 24 ? t - x : t - x + 60; }
 function up60(t) { return t % 60 ? t - t % 60 + 60 : t; }
+// Geonim (8.5 deg): always the next full minute, as on the PLC. Scripts before v9.0 use the 24-second rule.
+function geoUp() { var s = DEVS[0] && DEVS[0].sum; return !s || s.v >= 90; }
 function havCalc(r, F) {
-  if (F.hm === 2) {                               // London (Kedassia luach)
+  if (F.hm === 2) {                               // Rabbeinu Tam (72): the Kedassia rules
     if (!r.tz[0]) return { t: 0, how: "" };
     var a = r24(r.sunset + 73 * 60), b = up60(r.tz[0] + 480);
-    if (b > a) return { t: b, g: b, r: a, how: "London luach: 8.5\u00b0 + 8 min = $G, later than 73 min after sunset $S ($R), rounded up" };
-    return { t: a, g: b, r: a, how: "London luach: 73 min after sunset $S, 24-second rule (8.5\u00b0 + 8 min = $G)" };
+    if (b > a) return { t: b, g: b, r: a, how: "Rabbeinu Tam: 8.5\u00b0 + 8 min = $G, later than 73 min after sunset $S ($R), rounded up" };
+    return { t: a, g: b, r: a, how: "Rabbeinu Tam: 73 min after sunset $S, 24-second rule (8.5\u00b0 + 8 min = $G)" };
   }
   var gt = F.g >= 42 ? r.sunset + F.g * 60 : r.tz[F.g];
   if (!gt) return { t: 0, how: "" };
-  gt = r24(gt);
+  gt = F.hm === 0 && F.g === 0 && geoUp() ? up60(gt) : r24(gt);
   var gtxt = "Geonim, " + GEO[F.g] + " = $G";
   if (F.hm !== 1) return { t: gt, g: gt, how: gtxt + " (sunset $S)" };
   var rt = r24(r.sunset + F.rt * 60);
@@ -1813,7 +1823,7 @@ function zday() {
     var ev = zrows(hc, L, date, date).filter(function (r) { return r.date === ymdL(date); });
     ev.forEach(function (r) {
       if (r.type === 1 && r.mode === 0) rows.push(["Candle lighting (" + F.c + " min before sunset)", r.sunset - r.sunset % 60 - F.c * 60, "zm"]);
-      else { motzei = true; var hv = havCalc(r, F); if (hv.t) rows.push([(r.type === 2 ? "Motzei" : "Yom Tov night (no candle lighting time)") + (F.hm === 2 ? ", London luach" : F.hm === 1 ? ", Rabbeinu Tam" : ", Geonim"), hv.t, "zm"]); }
+      else { motzei = true; var hv = havCalc(r, F); if (hv.t) rows.push([(r.type === 2 ? "Motzei" : "Yom Tov night (no candle lighting time)") + (F.hm === 0 ? ", Geonim" : ", Rabbeinu Tam"), hv.t, "zm"]); }
     });
     if (lon) {                                    // weekday nightfall per the luach (on Motzei Shabbos/Yom Tov the time above)
       if (!motzei) {
@@ -1829,7 +1839,7 @@ function zday() {
         return '<li class="ev' + (r[2] ? "" : " info") + '"><span class="ev-when"><b>' + (lon ? hm12(r[1], L.tz) : hmIn(r[1], L.tz)) + '</b></span><span class="ev-why">' + esc(r[0]) + "</span></li>";
       }).join("") + "</ul>" +
       (lon ? '<p class="hint">As the Kedassia London luach: sunrise and sunset at 50\u2032 below the horizon; Magen Avraham with 72 fixed minutes; Shema and Shacharis rounded down, Alos, sunrise and Chatzos to the nearest minute, Mincha Gedola and Plag up; Plag left out when it is less than 3 minutes before sunset. Nightfall on weekdays 8.05\u00b0 (fast days 7.0833\u00b0) and Rabbeinu Tam 72 fixed minutes, both rounded up.</p>'
-           : '<p class="hint">Sunset and candle lighting drop the seconds; Motzei uses your 24-second rule. Other times are rounded the cautious way: deadlines down, earliest times up.</p>');
+           : '<p class="hint">Sunset and candle lighting drop the seconds; Motzei is rounded up to the next minute. Other times are rounded the cautious way: deadlines down, earliest times up.</p>');
   }).catch(function (e) { out.innerHTML = '<p class="empty">' + esc(e.message) + "</p>"; });
 }
 function dayTitle(w) { var d = new Date(w * 1000); return DL[d.getUTCDay()] + " " + d.getUTCDate() + " " + ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()]; }
@@ -2061,11 +2071,7 @@ document.getElementById("app").outerHTML =
     '<p class="hint">For all devices, in every group on this site. What each device does at candle lighting and Motzei Shabbos / YT is set in its own Schedules.</p>' +
     '<label>Location<select id="zl" onchange="zchanged()"></select></label><p class="note" id="zlmsg"></p>' +
     '<label>Candle lighting, minutes before sunset<input type="number" id="zc" min="0" max="60" oninput="zchanged()"></label>' +
-    '<label>Motzei Shabbos / YT<select id="zhm" onchange="zhv();zchanged()"><option value="0">Geonim</option><option value="1">Rabbeinu Tam</option><option value="2">London (Kedassia luach)</option></select></label>' +
-    '<p class="hint" id="zlh" hidden>As the Kedassia London luach: 73 minutes after sunset, up to 24 seconds past the minute stays on that minute. In summer, when 8 minutes after the 8.5&deg; time is later, that is used, rounded up. Needs script v8.5 on each device.</p>' +
-    '<label id="zgl">Geonim<select id="zg" onchange="zchanged()"><option value="0">Nightfall, sun 8.5&deg; below</option><option value="1">Nightfall, sun 7.08&deg; below</option><option value="2">Nightfall, sun 6&deg; below</option><option value="42">42 minutes after sunset</option><option value="50">50 minutes after sunset</option><option value="60">60 minutes after sunset</option></select></label>' +
-    '<label id="zrtl">Rabbeinu Tam<select id="zrt" onchange="zchanged()"><option value="72">72 minutes after sunset</option><option value="90">90 minutes after sunset</option></select></label>' +
-    '<p class="hint">Rabbeinu Tam is never less than 8 minutes after the Geonim time. Sunset and candle lighting drop the seconds; Motzei up to 24 seconds past the minute uses that minute, otherwise the next.</p>' +
+    '<label>Motzei Shabbos / YT<select id="zhm" onchange="zchanged()"><option value="0">Geonim (8.5&deg;)</option><option value="2">Rabbeinu Tam (72)</option></select></label>' +
     '<p class="warn" id="zwarn" hidden></p>' +
     '<div class="row"><button class="primary" onclick="zsave()">Save for all devices</button></div><p class="note" id="zmsg" aria-live="polite"></p>' +
     '<details class="sub" id="zadd"><summary>Add or remove a location</summary>' +
