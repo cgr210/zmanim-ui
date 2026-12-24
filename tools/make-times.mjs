@@ -24,6 +24,13 @@ import { readFileSync, writeFileSync, mkdirSync } from 'fs';
 
 const DAYS_BACK = 1, DAYS_AHEAD = 35;
 const locs = JSON.parse(readFileSync(new URL('../locations.json', import.meta.url)));
+// Locations removed in Dec 2026. A Shelly still set to one of these ids (or on an older script, where "london" is the
+// default) keeps getting times: those of the location that replaced it.
+const REPLACED = { 'london': 'london_precise', 'new-london-test': 'london_precise' };
+for (const id of Object.keys(REPLACED)) {
+  const to = locs.find((L) => L.id === REPLACED[id]);
+  if (to && !locs.some((L) => L.id === id)) locs.push({ ...to, id });
+}
 mkdirSync(new URL('../times/', import.meta.url), { recursive: true });
 
 const unix = (d) => Math.round(d.getTime() / 1000);
