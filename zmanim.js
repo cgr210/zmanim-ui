@@ -463,7 +463,7 @@ function skDays(d) { return ytOnly(d) ? "Yom Tov" : "Shabbos/Yom Tov"; }
 // upcoming events for a device: zmanim events from the script + its fixed-time schedules, next 7 days
 function upcoming(d) {
   var s = d.sum; if (!s || s.ts === undefined) return [];
-  var list = s.next.map(function (e) { return { t: e[3], on: e[1], why: e[2], kind: e[4], sp: typeof e[5] === "number" ? e[5] % SM : undefined, sm: typeof e[5] === "number" && e[5] >= SM }; }), end = s.ts + 7 * 86400;
+  var list = s.next.map(function (e) { return { t: e[3], on: e[1], why: mz(e[2]), kind: e[4], sp: typeof e[5] === "number" ? e[5] % SM : undefined, sm: typeof e[5] === "number" && e[5] >= SM }; }), end = s.ts + 7 * 86400;
   var win = [], st = s.holy ? s.ts : null, paused = s.paused || [];
   s.next.forEach(function (e) { if (e[4] === 1 && st === null) st = e[3]; else if (e[4] === 2 && st !== null) { win.push([st, e[3]]); st = null; } });
   if (st !== null) win.push([st, Infinity]);
@@ -536,7 +536,7 @@ function hyear() {
     var c = cf.c || 0, ts = d.sum.ts;
     HYEAR = rows.map(function (r) {
       var t = r.type === 1 && r.mode === 0 ? r.sunset - r.sunset % 60 - c * 60 : havCalc(r, cf).t;
-      return { t: t, e: [0, null, (r.type === 2 ? "Havdalah" : r.mode === 0 ? "Candle lighting" : "Yom Tov night") + (r.memo ? " - " + r.memo : ""), t, r.type], r: r };
+      return { t: t, e: [0, null, (r.type === 2 ? "Motzei" : r.mode === 0 ? "Candle lighting" : "Yom Tov night") + (r.memo ? " - " + r.memo : ""), t, r.type], r: r };
     }).filter(function (x) { return x.t && x.t > ts; }).sort(function (x, y) { return x.t - y.t; });
     hero(true); spv();
   }).catch(function () { HYL = false; });
@@ -546,7 +546,7 @@ function hopts() {
   if (!HYEAR) return o + (HYL ? "<option disabled>Working them out</option>" : "");
   var mon = -1;
   HYEAR.forEach(function (x) {
-    if (x.r.type !== 1) return;                       // one line per candle lighting; havdalah follows on the card
+    if (x.r.type !== 1) return;                       // one line per candle lighting; Motzei follows on the card
     var dd = local(x.t, s.off);
     if (dd.getUTCMonth() !== mon) { o += (mon < 0 ? "" : "</optgroup>") + '<optgroup label="' + MONL[dd.getUTCMonth()] + " " + dd.getUTCFullYear() + '">'; mon = dd.getUTCMonth(); }
     o += '<option value="' + x.t + '"' + (x.t === HPICK ? " selected" : "") + ">" + DN[dd.getUTCDay()] + " " + dd.getUTCDate() + " " + MONL[dd.getUTCMonth()].slice(0, 3) + ", " + esc(x.r.memo || "Shabbat").replace("Shabbat", "Shabbos") + (x.r.mode === 1 ? " (second night)" : "") + "</option>";
@@ -554,7 +554,7 @@ function hopts() {
   return o + (mon < 0 ? "" : "</optgroup>");
 }
 function hpick(v) { HPICK = +v || 0; hero(true); }
-// the next candle lighting / havdalah, from this device's times
+// the next candle lighting / Motzei, from this device's times
 function hero(force) {
   var s = DEVS[0].sum, el = $("hero"), ae = document.activeElement;
   if (!force && ae && ae.closest && ae.closest(".hero-pick")) return;   // not while the list is open
@@ -562,8 +562,8 @@ function hero(force) {
   if (!s || s.ts === undefined) { el.innerHTML = '<p class="hero-wait">Loading zmanim</p>'; return; }
   var seen = {}, zs = [];                       // one entry per zman (the script's info markers)
   s.next.forEach(function (e) { if ((e[4] === 1 || e[4] === 2) && e[1] === null && !seen[e[3]]) { seen[e[3]] = 1; zs.push(e); } });
-  if (!zs.length) { el.innerHTML = '<p class="hero-wait">' + esc(statusNote(s) || "No candle lighting or havdalah in the next week") + "</p>"; return; }
-  function name(e) { var i = e[2].indexOf(" - "), n = i > 0 ? e[2].slice(0, i) : e[2]; return n === "Havdalah" ? "havdalah" : "candle lighting"; }   // Yom Tov night (second night, after nightfall) is candle lighting too
+  if (!zs.length) { el.innerHTML = '<p class="hero-wait">' + esc(statusNote(s) || "No candle lighting or Motzei in the next week") + "</p>"; return; }
+  function name(e) { var i = e[2].indexOf(" - "), n = i > 0 ? e[2].slice(0, i) : e[2]; return mz(n) === "Motzei" ? "Motzei" : "candle lighting"; }   // Yom Tov night (second night, after nightfall) is candle lighting too
   function memo(e) { var i = e[2].indexOf(" - "); return i > 0 ? e[2].slice(i + 3) : ""; }
   var a = zs[0], b = zs[1], pick = "";
   if (HPICK && HYEAR) {                             // a Shabbos / Yom Tov chosen in the list: worked out in this browser
@@ -716,15 +716,17 @@ function details() {
   slist(); ishow();
 }
 
+// scripts before v8.9 say "Havdalah": shown as Motzei
+function mz(w) { return String(w).replace(/^((?:Boot restore \(|boot \()?)Havdalah/, "$1Motzei"); }
 function hwhy(d, w) {                            // the Shelly's own source names, in plain words
-  w = String(w || "");
+  w = mz(w || "");
   if (w === "Manual (loopback)") return THC[d.base || ""] ? "Temperature control" : "Another script";
   return w.replace("(SHC)", "(Shelly app)").replace("(WS_in)", "(another device)").replace("(http)", "(web request)").replace("(button)", "(wall switch)").replace("(switch)", "(wall switch)");
 }
 // ---- schedules
 function dtxt(d) { return d.length === 7 ? "Every day" : d.map(function (x) { return DN[x]; }).join(", "); }
 function rtxt(r) {
-  return (r[0] === 1 ? "Candle lighting" : "Havdalah") + (r[1] ? ", " + Math.abs(r[1]) + " min " + (r[1] < 0 ? "before" : "after") : "");
+  return (r[0] === 1 ? "Candle lighting" : "Motzei") + (r[1] ? ", " + Math.abs(r[1]) + " min " + (r[1] < 0 ? "before" : "after") : "");
 }
 function slist() {
   var d = SEL, s = d.sum, paused = (s && s.paused) || [], h = "";
@@ -848,7 +850,7 @@ function skset(d, id, on) {                    // the skip list is one per devic
 function sktog(i) { var d = SEL, j = d.sj[i]; after(skset(d, j.id, d.sk.indexOf(j.id) < 0)).then(function () { msg(""); }); }
 function sen(i) {
   var d = SEL, j = d.sj[i];
-  if (((d.sum && d.sum.paused) || []).indexOf(j.id) >= 0) { msg("Paused for Shabbos/Yom Tov. It resumes at havdalah."); return; }
+  if (((d.sum && d.sum.paused) || []).indexOf(j.id) >= 0) { msg("Paused for Shabbos/Yom Tov. It resumes at Motzei Shabbos / YT."); return; }
   after(rpcAt(d.base, "Schedule.Update", { id: j.id, enable: !j.en })).then(function () { msg(""); });
 }
 function sdel(i) {
@@ -1273,7 +1275,7 @@ function spv() {
   ev.some(function (e, i) { if (e.r.yt) { y = i; return true; } });
   if (y >= 0) ev.forEach(function (e) { if (e.t >= ev[y].t && e.t < ev[y].t + 9 * 86400 && show.indexOf(e) < 0) show.push(e); });
   show.sort(function (a, b) { return a.t - b.t; });
-  el.innerHTML = '<p class="sprev-h">' + (tg === 1 ? "Candle lighting" : "Havdalah") + ", coming dates and the next Yom Tov:</p>" +
+  el.innerHTML = '<p class="sprev-h">' + (tg === 1 ? "Candle lighting" : "Motzei Shabbos / YT") + ", coming dates and the next Yom Tov:</p>" +
     '<table class="sprev-t"><tbody>' + show.map(function (e, i) {
       var r = e.r, runs = fl === 0 || (fl === 1 && r.shab) || (fl === 2 && r.yt) || (fl === 3 && r.first), dd = local(e.t, s.off);
       var he = heb(e.t, s.off, tg === 1), gap = i && show[i - 1].t < e.t - 12 * 86400 ? ' class="gap"' : "";
@@ -1411,16 +1413,16 @@ function zshow() {
   var c0 = DEVS[0] && cfgOf(DEVS[0]);
   if (!c0) return;
   if (!ZFILLED && !ZDIRTY) { zfill(c0); ZFILLED = true; }
-  $("zsum").textContent = locName(c0.l) + ", candles " + c0.c + " min before sunset, havdalah " + havText(c0);
+  $("zsum").textContent = locName(c0.l) + ", candles " + c0.c + " min before sunset, Motzei " + havText(c0);
   var diff = [], old = [];
   DEVS.forEach(function (d) {
     var c = cfgOf(d); if (!c || d.dead || d.sub) return;
-    if (!sameCfg(c, c0)) diff.push((d.devName || d.name) + " (" + locName(c.l) + ", " + c.c + " min, havdalah " + havText(c) + ")");
+    if (!sameCfg(c, c0)) diff.push((d.devName || d.name) + " (" + locName(c.l) + ", " + c.c + " min, Motzei " + havText(c) + ")");
     if (c.old) old.push(d.devName || d.name);
   });
   var w = [];
   if (diff.length) w.push("Not the same on every device: " + diff.join("; ") + ". Save to make them match.");
-  if (old.length) w.push(old.join(", ") + (old.length > 1 ? " have" : " has") + " the older script (v8.2): London only, Hebcal's rounding instead of yours, no 8-minute rule and no 7.08° / 6°. Update to the latest script (v8.4).");
+  if (old.length) w.push(old.join(", ") + (old.length > 1 ? " have" : " has") + " the older script (v8.2): London only, Hebcal's rounding instead of yours, no 8-minute rule and no 7.08° / 6°. Update to the latest script.");
   $("zwarn").textContent = w.join(" ");
   $("zwarn").hidden = !w.length;
 }
@@ -1641,7 +1643,7 @@ function zrows(hc, L, start, end) {
   });
   return rows;
 }
-// The same rules as the script (v8.3): havdalah up to 24 seconds past the minute -> that minute, otherwise the next;
+// The same rules as the script (v8.3): Motzei up to 24 seconds past the minute -> that minute, otherwise the next;
 // Rabbeinu Tam never less than 8 minutes after the Geonim. $S/$G/$R in "how" = sunset / Geonim / Rabbeinu Tam times.
 function r24(t) { var x = t % 60; return x <= 24 ? t - x : t - x + 60; }
 function up60(t) { return t % 60 ? t - t % 60 + 60 : t; }
@@ -1681,7 +1683,7 @@ function wk(n) {
       if (r.type === 1 && r.mode === 0) return { r: r, kind: 1, t: r.sunset - r.sunset % 60 - c * 60 };
       var hv = havCalc(r, F); return { r: r, kind: r.type, t: hv.t, hv: hv };
     }).filter(function (e) { return e.t; }).sort(function (a, b) { return a.t - b.t; });
-    var win = [], st = null;                       // Shabbos / Yom Tov: from candle lighting to havdalah
+    var win = [], st = null;                       // Shabbos / Yom Tov: from candle lighting to Motzei
     z.forEach(function (e) { if (e.kind === 1 && st === null) st = e.t; else if (e.kind === 2 && st !== null) { win.push([st, e.t]); st = null; } });
     if (st !== null) win.push([st, Infinity]);
     var ytw = []; st = null;                       // Yom Tov only
@@ -1690,8 +1692,8 @@ function wk(n) {
     var a = wallIn(sun, L.tz), b = wallIn(sun + 7 * 86400, L.tz), items = [];
     z.forEach(function (e) {
       if (e.t < a || e.t >= b) return;
-      var r = e.r, nm = e.kind === 2 ? "Havdalah" : r.mode === 0 ? "Candle lighting" : "Yom Tov night";
-      var how = e.hv ? (r.type === 1 ? "no candle lighting time, havdalah time used: " : "") + e.hv.how.replace(/\$S/g, hmIn(r.sunset, L.tz)).replace(/\$G/g, hmIn(e.hv.g, L.tz)).replace(/\$R/g, e.hv.r ? hmIn(e.hv.r, L.tz) : "")
+      var r = e.r, nm = e.kind === 2 ? "Motzei" : r.mode === 0 ? "Candle lighting" : "Yom Tov night";
+      var how = e.hv ? (r.type === 1 ? "no candle lighting time, Motzei time used: " : "") + e.hv.how.replace(/\$S/g, hmIn(r.sunset, L.tz)).replace(/\$G/g, hmIn(e.hv.g, L.tz)).replace(/\$R/g, e.hv.r ? hmIn(e.hv.r, L.tz) : "")
                      : c + " min before sunset (sunset " + hmIn(r.sunset, L.tz) + ")";
       items.push({ t: e.t, info: true, why: nm + (r.memo ? ", " + r.memo : "") + ": " + how });
       DEVS.forEach(function (d) {
@@ -1721,7 +1723,7 @@ function wk(n) {
     });
     items.sort(function (x, y) { return x.t - y.t || (y.info ? 1 : 0) - (x.info ? 1 : 0); });
     var html = '<p class="wk-head">' + esc(dayTitle(sun) + " to " + dayTitle(sun + 6 * 86400)) + ", " + esc(L.name || L.id) + "</p>", day = null;
-    if (!items.length) html += '<p class="empty">No candle lighting or havdalah this week</p>';
+    if (!items.length) html += '<p class="empty">No candle lighting or Motzei this week</p>';
     items.forEach(function (e) {
       var dd = Math.floor((e.t + tzOff(e.t, L.tz)) / 86400);
       if (dd !== day) { if (day !== null) html += "</ul>"; day = dd; html += '<h4 class="wk-day">' + esc(dayTitle(dd * 86400)) + '</h4><ul class="evs">'; }
@@ -1736,7 +1738,7 @@ function wk(n) {
   }).catch(function (e) { out.innerHTML = '<p class="empty">' + esc(e.message) + "</p>"; });
 }
 // ------------------------------------------------------------------ zmanim for one day (demo page only)
-// Rounding: sunset and candle lighting drop the seconds, havdalah uses the 24-second rule (as on the Shellys).
+// Rounding: sunset and candle lighting drop the seconds, Motzei uses the 24-second rule (as on the Shellys).
 // The other zmanim are rounded the cautious way: deadlines down, earliest times up.
 function zdayShift(n) {
   var v = $("zdd").value || new Date().toISOString().slice(0, 10), p = v.split("-");
@@ -1807,13 +1809,13 @@ function zday() {
       ["Sunset (Shkiah)", down(sec(z.sunset()))]
     ];
     var motzei = false;
-    // candle lighting / havdalah that evening, with your settings (same rows the GitHub job writes)
+    // candle lighting / Motzei that evening, with your settings (same rows the GitHub job writes)
     var ev = zrows(hc, L, date, date).filter(function (r) { return r.date === ymdL(date); });
     ev.forEach(function (r) {
       if (r.type === 1 && r.mode === 0) rows.push(["Candle lighting (" + F.c + " min before sunset)", r.sunset - r.sunset % 60 - F.c * 60, "zm"]);
-      else { motzei = true; var hv = havCalc(r, F); if (hv.t) rows.push([(r.type === 2 ? "Havdalah" : "Yom Tov night (no candle lighting time)") + (F.hm === 2 ? ", London luach" : F.hm === 1 ? ", Rabbeinu Tam" : ", Geonim"), hv.t, "zm"]); }
+      else { motzei = true; var hv = havCalc(r, F); if (hv.t) rows.push([(r.type === 2 ? "Motzei" : "Yom Tov night (no candle lighting time)") + (F.hm === 2 ? ", London luach" : F.hm === 1 ? ", Rabbeinu Tam" : ", Geonim"), hv.t, "zm"]); }
     });
-    if (lon) {                                    // weekday nightfall per the luach (on Motzei Shabbos/Yom Tov the havdalah time above)
+    if (lon) {                                    // weekday nightfall per the luach (on Motzei Shabbos/Yom Tov the time above)
       if (!motzei) {
         var fast = hol.some(function (e) { var g = e.getFlags(); return (g & (hc.flags.MINOR_FAST | hc.flags.MAJOR_FAST)) && !(g & hc.flags.YOM_KIPPUR_KATAN); });
         var tn = sec(z.tzeit(fast ? 7.0833 : 8.05)); if (tn) rows.push([fast ? "End of fast (7.0833\u00b0)" : "Nightfall (Tzeis, 8.05\u00b0)", up(tn)]);
@@ -1827,7 +1829,7 @@ function zday() {
         return '<li class="ev' + (r[2] ? "" : " info") + '"><span class="ev-when"><b>' + (lon ? hm12(r[1], L.tz) : hmIn(r[1], L.tz)) + '</b></span><span class="ev-why">' + esc(r[0]) + "</span></li>";
       }).join("") + "</ul>" +
       (lon ? '<p class="hint">As the Kedassia London luach: sunrise and sunset at 50\u2032 below the horizon; Magen Avraham with 72 fixed minutes; Shema and Shacharis rounded down, Alos, sunrise and Chatzos to the nearest minute, Mincha Gedola and Plag up; Plag left out when it is less than 3 minutes before sunset. Nightfall on weekdays 8.05\u00b0 (fast days 7.0833\u00b0) and Rabbeinu Tam 72 fixed minutes, both rounded up.</p>'
-           : '<p class="hint">Sunset and candle lighting drop the seconds; havdalah uses your 24-second rule. Other times are rounded the cautious way: deadlines down, earliest times up.</p>');
+           : '<p class="hint">Sunset and candle lighting drop the seconds; Motzei uses your 24-second rule. Other times are rounded the cautious way: deadlines down, earliest times up.</p>');
   }).catch(function (e) { out.innerHTML = '<p class="empty">' + esc(e.message) + "</p>"; });
 }
 function dayTitle(w) { var d = new Date(w * 1000); return DL[d.getUTCDay()] + " " + d.getUTCDate() + " " + ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][d.getUTCMonth()]; }
@@ -1868,7 +1870,7 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
-function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 88 -> v8.8
+function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 89 -> v8.9
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
     var nm = d.base ? (d.dname || "") : (DEVS[0].dname || "");
@@ -2015,10 +2017,10 @@ document.getElementById("app").outerHTML =
         '<div class="row"><button class="primary" onclick="cpgo()">Copy</button><button onclick="cpclose()">Cancel</button></div></div>' +
       '<button class="add" id="sadd" onclick="sadd()">+ Add a schedule</button>' +
       '<div class="form" id="sform" hidden><h4 id="sft">New schedule</h4>' +
-        '<label>When<select id="stg" onchange="sform()"><option value="0">At a fixed time</option><option value="1">At candle lighting</option><option value="2">At havdalah</option></select></label>' +
+        '<label>When<select id="stg" onchange="sform()"><option value="0">At a fixed time</option><option value="1">At candle lighting</option><option value="2">At Motzei Shabbos / YT</option></select></label>' +
         '<div id="fx"><label>Time<input type="time" id="stm" value="07:00"></label><div class="days" id="days" role="group" aria-label="Days"></div>' +
           '<label class="check"><input type="checkbox" id="ssk"><span id="sskt">Skip on Yom Tov</span></label>' +
-          '<p class="hint isub" id="sskh">From candle lighting until havdalah on Yom Tov. It still runs on an ordinary Shabbos. To stop that, leave out Sat (and Fri for evening times) and use schedules at candle lighting and havdalah.</p></div>' +
+          '<p class="hint isub" id="sskh">From candle lighting until Motzei on Yom Tov. It still runs on an ordinary Shabbos. To stop that, leave out Sat (and Fri for evening times) and use schedules at candle lighting and Motzei.</p></div>' +
         '<div id="zm" hidden><label>Timing<span class="pair"><select id="sof" onchange="sform()"><option value="0">At the time</option><option value="-1">Minutes before</option><option value="1">Minutes after</option></select>' +
           '<input type="number" id="smn" min="1" max="180" value="10" aria-label="Minutes" oninput="spv()"></span></label>' +
           '<label>Applies to<select id="sfl" onchange="spv()"></select></label><div id="sprev" class="sprev" aria-live="polite"></div></div>' +
@@ -2048,7 +2050,7 @@ document.getElementById("app").outerHTML =
           '<button data-r="m" id="thrg-m" aria-pressed="false" onclick="thRange(\'m\')" hidden>30 days</button><button data-r="a" id="thrg-a" aria-pressed="false" onclick="thRange(\'a\')" hidden>All kept</button></div>' +
           '<span class="thch-key"><i class="k-t"></i>Pool <i class="k-sp"></i>Set-point <i class="k-h"></i>Heating</span></div>' +
         '<div id="thch" class="thch"></div><p class="hint" id="thhint"></p></div>' +
-      '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / havdalah, like any schedule.</p>' +
+      '<div id="thbody"><p class="hint">Set-points are made in <b>Schedules</b>: Action &rarr; Set temperature, at a fixed time or at candle lighting / Motzei Shabbos / YT, like any schedule.</p>' +
         '<div class="row"><button class="th-set" onclick="osettings()">&#9881; Probe, limits and Google Sheet settings</button></div>' +
       '</div></div>' +
     '</div>' +
@@ -2056,14 +2058,14 @@ document.getElementById("app").outerHTML =
   '<section id="setv" class="setv" hidden aria-label="Settings">' +
   '<div class="topbar"><a class="tb-btn tb-back" href="#">&larr; Back</a><span class="tb-title">Settings</span></div>' +
   '<details class="manage fold" id="zset"><summary>Zmanim settings <span class="sum-note" id="zsum"></span></summary>' +
-    '<p class="hint">For all devices, in every group on this site. What each device does at candle lighting and havdalah is set in its own Schedules.</p>' +
+    '<p class="hint">For all devices, in every group on this site. What each device does at candle lighting and Motzei Shabbos / YT is set in its own Schedules.</p>' +
     '<label>Location<select id="zl" onchange="zchanged()"></select></label><p class="note" id="zlmsg"></p>' +
     '<label>Candle lighting, minutes before sunset<input type="number" id="zc" min="0" max="60" oninput="zchanged()"></label>' +
-    '<label>Havdalah<select id="zhm" onchange="zhv();zchanged()"><option value="0">Geonim</option><option value="1">Rabbeinu Tam</option><option value="2">London (Kedassia luach)</option></select></label>' +
+    '<label>Motzei Shabbos / YT<select id="zhm" onchange="zhv();zchanged()"><option value="0">Geonim</option><option value="1">Rabbeinu Tam</option><option value="2">London (Kedassia luach)</option></select></label>' +
     '<p class="hint" id="zlh" hidden>As the Kedassia London luach: 73 minutes after sunset, up to 24 seconds past the minute stays on that minute. In summer, when 8 minutes after the 8.5&deg; time is later, that is used, rounded up. Needs script v8.5 on each device.</p>' +
     '<label id="zgl">Geonim<select id="zg" onchange="zchanged()"><option value="0">Nightfall, sun 8.5&deg; below</option><option value="1">Nightfall, sun 7.08&deg; below</option><option value="2">Nightfall, sun 6&deg; below</option><option value="42">42 minutes after sunset</option><option value="50">50 minutes after sunset</option><option value="60">60 minutes after sunset</option></select></label>' +
     '<label id="zrtl">Rabbeinu Tam<select id="zrt" onchange="zchanged()"><option value="72">72 minutes after sunset</option><option value="90">90 minutes after sunset</option></select></label>' +
-    '<p class="hint">Rabbeinu Tam is never less than 8 minutes after the Geonim time. Sunset and candle lighting drop the seconds; havdalah up to 24 seconds past the minute uses that minute, otherwise the next.</p>' +
+    '<p class="hint">Rabbeinu Tam is never less than 8 minutes after the Geonim time. Sunset and candle lighting drop the seconds; Motzei up to 24 seconds past the minute uses that minute, otherwise the next.</p>' +
     '<p class="warn" id="zwarn" hidden></p>' +
     '<div class="row"><button class="primary" onclick="zsave()">Save for all devices</button></div><p class="note" id="zmsg" aria-live="polite"></p>' +
     '<details class="sub" id="zadd"><summary>Add or remove a location</summary>' +
@@ -2111,7 +2113,7 @@ document.getElementById("app").outerHTML =
       '<div id="iset"><label class="check"><input type="checkbox" id="ien" onchange="isave()">Use the push button / wall switch on this output</label>' +
         '<p class="hint isub">Off: pressing it does nothing. On: each schedule decides what a press does, from that schedule until the next one. You set this when you add or edit a schedule.</p>' +
         '<label class="check"><input type="checkbox" id="ish" onchange="isave()">Ignore it on Shabbos and Yom Tov</label>' +
-        '<p class="hint isub">From candle lighting until havdalah, pressing it does nothing.</p>' +
+        '<p class="hint isub">From candle lighting until Motzei Shabbos / YT, pressing it does nothing.</p>' +
         '<p class="inow" id="inow" hidden></p>' +
         '<p class="hint">If you made an action for this input in the Shelly app, delete it, or both will react to a press.</p>' +
         '<p class="note" id="imsg" aria-live="polite"></p></div></div>' +

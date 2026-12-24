@@ -10,18 +10,18 @@ let CFG = {
   gh: "YOUR-GITHUB-NAME/zmanim-ui",  // GitHub "user/repo" holding zmanim.js + zmanim.css
   peers: [],              // other Shellys running this script, shown as tabs on the page, e.g. ["192.168.1.130"]
 
-  // --- Shabbos + Yom Tov (Hebcal candle-lighting / havdalah times) ---
+  // --- Shabbos + Yom Tov (Hebcal candle-lighting / Motzei times) ---
   // Covers Shabbos, RH, YK, Sukkos, Shemini Atzeres/Simchas Torah, Pesach, Shavuos.
-  // 2nd-day Yom Tov and YT adjoining Shabbos are handled (no havdalah until the end).
+  // 2nd-day Yom Tov and YT adjoining Shabbos are handled (no Motzei until the end).
   holy: {
     enabled: true,
     israel: false,        // true = Israel schedule (1-day YT)
     candleMins: 15,       // candle lighting = sunset (seconds dropped) minus N
-    havMode: 1,           // havdalah: 0 = Geonim, 1 = Rabbeinu Tam (never less than Geonim + 8 min), 2 = London (Kedassia luach)
+    havMode: 1,           // Motzei: 0 = Geonim, 1 = Rabbeinu Tam (never less than Geonim + 8 min), 2 = London (Kedassia luach)
     geo: 0,               // Geonim: 0 = 8.5 deg, 1 = 7.08 deg, 2 = 6 deg, or minutes after sunset (42 / 50 / 60)
     rtMins: 72,           // Rabbeinu Tam: minutes after sunset
-    // what happens at candle lighting / havdalah is set by zman schedules on the web page
-    // (KVS "zmanim_rules": [[type 1=candle 2=havdalah, offset min, on 1/0, filter 0=all 1=Shabbos 2=YT 3=first night, enabled 1/0, press rule (optional, see zmanim_ia), set-point x10 (optional: sets the temperature instead of switching)], ...])
+    // what happens at candle lighting / Motzei is set by zman schedules on the web page
+    // (KVS "zmanim_rules": [[type 1=candle 2=Motzei, offset min, on 1/0, filter 0=all 1=Shabbos 2=YT 3=first night, enabled 1/0, press rule (optional, see zmanim_ia), set-point x10 (optional: sets the temperature instead of switching)], ...])
     pauseSchedules: true  // unused: skipping on Yom Tov is now set per schedule on the web page
   }
 };
@@ -261,7 +261,7 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 88;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt)
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 89;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah"
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);
@@ -316,11 +316,11 @@ function setCfg(q) {
             il: toInt(qv(q, "il")) === 1, ps: toInt(qv(q, "ps")) === 1 };
   if (o.hm === null) {                          // older page: h = minutes after sunset, 0 = 8.5 deg
     let hh = toInt(qv(q, "h"));
-    if (hh === null) return "Havdalah setting missing";
+    if (hh === null) return "Motzei setting missing";
     if (hh >= 72) { o.hm = 1; o.g = 0; o.rt = hh; } else { o.hm = 0; o.g = hh; o.rt = CFG.holy.rtMins; }
   }
   if (o.c === null || o.c < 0 || o.c > 60) return "Candle lighting must be 0-60";
-  if (o.hm !== 0 && o.hm !== 1 && o.hm !== 2) return "Havdalah must be Geonim, Rabbeinu Tam or London (Kedassia)";
+  if (o.hm !== 0 && o.hm !== 1 && o.hm !== 2) return "Motzei must be Geonim, Rabbeinu Tam or London (Kedassia)";
   if (o.g === null || !okGeo(o.g)) return "Geonim setting not valid";
   if (o.rt === null || o.rt < 60 || o.rt > 120) return "Rabbeinu Tam must be 60-120 minutes";
   let l = qv(q, "l");
@@ -368,7 +368,7 @@ let savedSched = "";
 function saveSched() {
   let n = now(), start = 0;
   for (let i = 0; i < events.length; i++) if (events[i].t <= n) start = i;
-  for (let i = start; i >= 0; i--) if (events[i].kind && events[i].t <= n) { start = i; break; }   // v8.8: from the last candle lighting / havdalah, so a restart knows if it's Yom Tov
+  for (let i = start; i >= 0; i--) if (events[i].kind && events[i].t <= n) { start = i; break; }   // v8.8: from the last candle lighting / Motzei, so a restart knows if it's Yom Tov
   if (!events.length) return;
   let base = events[start].t, a = ["v4", offsetSec, base];
   for (let i = start; i < events.length; i++) {
@@ -384,8 +384,8 @@ function saveSched() {
 }
 
 // --- pause the device's own schedules during Yom Tov ---
-// v8.8: Yom Tov only, as on the PLC (Shabbos has the weekday buttons and candle lighting / havdalah schedules).
-// From candle lighting (or Yom Tov night) that begins a Yom Tov day, until havdalah or until candle lighting
+// v8.8: Yom Tov only, as on the PLC (Shabbos has the weekday buttons and candle lighting / Motzei schedules).
+// From candle lighting (or Yom Tov night) that begins a Yom Tov day, until Motzei or until candle lighting
 // for a Shabbos that isn't Yom Tov. Yom Tov that falls on Shabbos is Yom Tov.
 let paused = [];   // schedule ids this script disabled (persisted)
 call("KVS.Get", { key: "zmanim_paused" }, function (r, e) {
@@ -501,7 +501,7 @@ function retry() {
   schedRefresh(300000);
 }
 
-// havdalah up to 24 seconds past the minute -> that minute, otherwise the next minute
+// Motzei up to 24 seconds past the minute -> that minute, otherwise the next minute
 function r24(t) { let s = t % 60; return s <= 24 ? t - s : t - s + 60; }
 function up60(t) { let s = t % 60; return s ? t - s + 60 : t; }
 function havTime(f) {                           // f = parsed v2 line
@@ -537,7 +537,7 @@ function refresh() {
   }
   // times file v2 (plain text, one event per line): type,sunset,tz85,tz708,tz6,mode,shab,yt,first,memo
   // exact unix seconds - see tools/make-times.mjs. Rounding rules:
-  //   sunset and candle lighting: seconds dropped; havdalah: up to 24 seconds -> that minute, otherwise the next minute
+  //   sunset and candle lighting: seconds dropped; Motzei: up to 24 seconds -> that minute, otherwise the next minute
   function doHoly(next) {
     let h = CFG.holy;
     if (!h.enabled) { next(); return; }
@@ -555,10 +555,10 @@ function refresh() {
         pos = e + 1;
         let type = f[0], mode = f[5], shab = f[6] === 1, ytd = f[7] === 1, firstN = f[8] === 1;
         // candle lighting: sunset minus N. Second night of Yom Tov / Yom Tov after Shabbos: no candle lighting time,
-        // the havdalah time of the day that's ending is used ("Yom Tov night"). Havdalah: per havdalah setting.
+        // the Motzei time of the day that's ending is used ("Yom Tov night"). Motzei: per Motzei setting.
         let t0 = (type === 1 && mode === 0) ? f[1] - f[1] % 60 - h.candleMins * 60 : havTime(f);
-        if (!t0 || t0 < lo - 14400 || t0 > hi) continue;   // v8.8: 4 hours more, as candle lighting to havdalah is longer than a day
-        let name = type === 2 ? "Havdalah" : (mode === 0 ? "Candle lighting" : "Yom Tov night");
+        if (!t0 || t0 < lo - 14400 || t0 > hi) continue;   // v8.8: 4 hours more, as candle lighting to Motzei is longer than a day
+        let name = type === 2 ? "Motzei" : (mode === 0 ? "Candle lighting" : "Yom Tov night");
         let ty = (type === 1 && mode === 0) ? 1 : 2;   // 1 = never late (candle lighting), 2 = never early (tzeis)
         // marker: drives the schedule pause/resume and shows the zman in Next
         list.push({ t: t0, on: null, why: name + (memo ? " - " + memo : ""), kind: type, ty: ty, yt: type === 1 && ytd });
@@ -607,7 +607,7 @@ HTTPServer.registerEndpoint("ui", function (req, res) {
 });
 
 // v8.7: switching to the second, with a safe side. Candle lighting (and anything set from it, + or -) is done
-// 2 s early, never late; havdalah and Yom Tov night (tzeis) 1 s late, never early. Time schedules: on the second.
+// 2 s early, never late; Motzei and Yom Tov night (tzeis) 1 s late, never early. Time schedules: on the second.
 function due(e) { return e.ty === 1 ? e.t - 2 : (e.ty === 2 ? e.t + 1 : e.t); }
 let ET = null;                                  // one-shot timer for the next event
 function tick() {
@@ -623,7 +623,7 @@ function tick() {
   if (nx && nx - t <= 35) {
     ET = Timer.set((nx - t) * 1000 + 50, false, function () { ET = null; tick(); });
     if (ET === null) {                          // no timer free: candle lighting goes now (early, allowed),
-      for (let i = 0; i < events.length; i++)   // havdalah waits for the next check (late, allowed)
+      for (let i = 0; i < events.length; i++)   // Motzei waits for the next check (late, allowed)
         if (events[i].ty === 1 && due(events[i]) > lastT && due(events[i]) <= nx) { lastT = nx; tick2(t, nx); break; }
     }
   }
