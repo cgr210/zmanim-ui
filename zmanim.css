@@ -347,3 +347,9 @@ input[type=number] { width: 84px; }
 .sprev-t td:first-child { white-space: nowrap; }
 .row button.th-set { border-color: var(--off); font-weight: 600; color: var(--text); }
 .dt-sm { font-weight: 700; color: var(--text); }
+select.dv-k { flex: 0 1 11em; width: auto; }
+select.dv-k.todo { border: 2px solid #c0392b; }
+span.dv-k { flex: none; color: var(--muted); }
+.kask { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; margin: 0 0 14px; padding: 12px 16px; border: 2px solid var(--flame); border-radius: 12px; }
+.kask[hidden] { display: none; }
+.kask p { margin: 0; }

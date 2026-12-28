@@ -1880,6 +1880,39 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
+// ---- what each output is: lights, heating, air con or something else. Kept on its own device as zmanim_kinds {"0":"light"}
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["other", "Something else"]];
+function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
+  if (e.kl) return e.kl;
+  var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
+  function next(n) {
+    return n > 3 ? null : rpcAt(base, "Switch.GetConfig", { id: n }).then(function (c) { outs.push({ sw: n, name: c.name || "" }); return next(n + 1); }, function (x) { if (!outs.length && n === 0) throw x; });
+  }
+  e.kl = Promise.resolve(next(0)).then(function () { return rpcAt(base, "KVS.Get", { key: "zmanim_kinds" }).then(function (r) { return JSON.parse(r.value) || {}; }).catch(function () { return {}; }); })
+    .then(function (k) { e.kinds = k; return rpcAt(base, "KVS.GetMany", { match: "thermo_z*" }).catch(function () { return null; }); })
+    .then(function (r) {
+      var it = r && r.items || [], keys = Array.isArray(it) ? it.map(function (x) { return x.key; }) : Object.keys(it);
+      e.th = keys.map(function (k) { return +k.slice(8); });
+      if (e.fresh && outs.length > 1) e.chs = outs.map(function (o) { return { sw: o.sw, name: o.name, orig: o.name }; });
+      e.outs = outs; return e;
+    });
+  e.kl.catch(function () { e.kl = null; });
+  return e.kl;
+}
+function kTodo(e) { return (e.outs || []).filter(function (o) { return !e.kinds[o.sw] && e.th.indexOf(o.sw) < 0; }); }
+function kSel(i, sw) {                            // the choice for one output of device i
+  var e = DE[i], v; if (!e.outs) return "";
+  if (e.th.indexOf(sw) >= 0) return '<span class="dv-k">Heating</span>';
+  v = e.kinds[sw] || "";
+  return '<select class="dv-k' + (v ? "" : " todo") + '" aria-label="What is ' + esc(((e.chs || []).filter(function (c) { return c.sw === sw; })[0] || e).name || "it") + '?" onchange="kSet(' + i + "," + sw + ',this)">' +
+    (v ? "" : '<option value="">What is it?</option>') + KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === v ? " selected" : "") + ">" + k[1] + "</option>"; }).join("") + "</select>";
+}
+function kSet(i, sw, el) { if (!el.value) return; DE[i].kinds[sw] = el.value; DE[i].kch = true; el.classList.remove("todo"); }
+function kAll() {                                 // reads them all, then shows the list again
+  if (!DE) return; var L = DE;
+  L.filter(function (e) { return !e.outs && (e.self || e.oip); }).reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function () {}); }); }, Promise.resolve())
+    .then(function () { if (DE === L) dlist(); });
+}
 function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 89 -> v8.9
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
@@ -1890,20 +1923,35 @@ function dlist() {
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
       (e.v ? '<span class="dv-v" title="Script version">' + e.v + "</span>" : "") +
-      (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
+      (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? kSel(i, (e.outs || [{ sw: 0 }])[0].sw) + '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()">' +
+        (!(e.chs || []).length && e.outs ? kSel(i, e.outs[0].sw) : "") +
         '<button onclick="ddel(' + i + ')">Remove</button>' +
-        (!(e.chs || []).length && e.oip ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") +
+        (!(e.chs || []).length && e.oip && !e.fresh ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") +
         (GROUPS.length > 1 && e.ip === e.oip && e.oip ? '<select class="dv-mv" aria-label="Move to another group" onchange="dmove(' + i + ',+this.value)"><option value="">Move to…</option>' +
           GROUPS.map(function (g, gi) { return g[1] === MYIP ? "" : '<option value="' + gi + '">' + esc(g[0]) + "</option>"; }).join("") + "</select>" : "")) + "</li>" +
       (e.chs || []).map(function (c, k) {                 // outputs of a multi-relay device
-        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' +
-          ((e.self || e.oip) ? '<button onclick="oeditAt(' + i + ',' + c.sw + ')">Settings</button>' : "") + "</li>";
+        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' + kSel(i, c.sw) +
+          ((e.self || e.oip) && !e.fresh ? '<button onclick="oeditAt(' + i + ',' + c.sw + ')">Settings</button>' : "") + "</li>";
       }).join("");
   }).join("");
 }
-function dadd() { if (DE === null) dlist(); DE.push({ ip: "", oip: "", mac: "", name: "", orig: "", self: false }); dlist(); }
+function dadd() { if (DE === null) dlist(); DE.push({ ip: "", oip: "", mac: "", name: "", orig: "", self: false, fresh: true }); dlist(); }
 function ddel(i) { DE.splice(i, 1); dlist(); }
+
+// Only where texting is used (the website sets KIND_ASK): asks when some output has no kind yet
+function kAsk() {
+  if (!window.KIND_ASK) return;
+  var seen = {}, todo = 0;
+  DEVS.reduce(function (p, d) {
+    return p.then(function () {
+      var b = d.base || ""; if (seen[b] || d.err) return null; seen[b] = 1;
+      var e = { self: !b, ip: b.slice(7), oip: b.slice(7) };
+      return kLoad(e).then(function () { todo += kTodo(e).length; }).catch(function () {});
+    });
+  }, Promise.resolve()).then(function () { $("kask").hidden = !todo; });
+}
+function kOpen() { location.hash = "#settings"; $("manage").open = true; setTimeout(function () { $("manage").scrollIntoView(); }, 50); }
 
 // ---- find devices: scan this network for Shellys running the zmanim script
 var FIND = null;                                 // { run, list: [{ip, mac, name, model, zm}] }
@@ -1970,8 +2018,9 @@ function frender(msg) {
 function dfadd(i) {
   var x = FIND.list[i]; if (!x || x.added) return;
   x.added = true;
-  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.name, self: false, chs: [] });
-  dlist(); frender(); $("dmsg").textContent = "Added " + (x.name || x.ip) + ". Press Save devices to keep it.";
+  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.name, self: false, fresh: true, chs: [] });
+  dlist(); frender(); $("dmsg").textContent = "Added " + (x.name || x.ip) + ". Choose what each output is, then press Save devices.";
+  kAll();
 }
 function dsave() {
   var ips = [], bad = null;
@@ -1982,8 +2031,25 @@ function dsave() {
   } });
   if (bad) { $("dmsg").textContent = "Not a valid IP address: " + bad; return; }
   if (DE.some(function (e) { return e.name.length > 40 || (e.chs || []).some(function (c) { return c.name.length > 40; }); })) { $("dmsg").textContent = "Names can be up to 40 characters"; return; }
+  // a new device: what is each output?
+  var ask = DE.filter(function (e) { return e.fresh && !e.outs; });
+  if (ask.length) {
+    $("dmsg").textContent = "Reading the outputs";
+    ask.reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function (x) { throw new Error(e.ip + " doesn't answer (" + x.message + ")"); }); }); }, Promise.resolve())
+      .then(function () { dlist(); dsave(); }).catch(function (x) { dlist(); $("dmsg").textContent = x.message; });
+    return;
+  }
+  var un = DE.filter(function (e) { return e.fresh && kTodo(e).length; })[0];
+  if (un) { $("dmsg").textContent = "Choose what each output of " + (un.name || un.ip) + " is, then press Save devices."; var f = $("dvl").querySelector("select.todo"); if (f) f.focus(); return; }
   $("dmsg").textContent = "Saving";
-  var errs = [], p = listWrite("", "zmanim_peers", ips);
+  var errs = [], p = Promise.resolve();
+  DE.forEach(function (e) {
+    if (!e.kch) return;
+    p = p.then(function () {
+      return rpcAt(e.self ? "" : "http://" + e.ip, "KVS.Set", { key: "zmanim_kinds", value: JSON.stringify(e.kinds) }).catch(function (x) { errs.push((e.name || e.ip) + ": " + x.message); });
+    });
+  });
+  p = p.then(function () { return listWrite("", "zmanim_peers", ips); });
   DE.forEach(function (e) {
     if (e.name === e.orig) return;
     p = p.then(function () {
@@ -2012,6 +2078,7 @@ document.getElementById("app").outerHTML =
 '<main>' +
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
   '<section aria-label="Devices"><div id="cards" class="cards"></div></section>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
     '<div class="sheet-bg" onclick="pick(DEVS.indexOf(SEL))"></div>' +
@@ -2106,7 +2173,7 @@ document.getElementById("app").outerHTML =
     '<div class="wk-bar"><button onclick="wk(-7)">&minus; week</button><input type="date" id="zwd" onchange="wk(0)" aria-label="Date in the week"><button onclick="wk(7)">+ week</button><button onclick="wkToday()">This week</button></div>' +
     '<div id="zwk" aria-live="polite"></div>' +
   '</details>' +
-  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();GE=null;glist();}"><summary>Manage devices</summary>' +
+  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();kAll();GE=null;glist();}"><summary>Manage devices</summary>' +
     '<p class="hint">The devices shown on this page. Names are saved on each device; a device with several outputs (Pro 4PM) also lists its outputs to name.</p>' +
     '<ul id="dvl" class="dvl"></ul>' +
     '<div class="row"><button onclick="dadd()">Add device</button><button id="dfbtn" onclick="dfind()">Find devices</button><button class="primary" onclick="dsave()">Save devices</button></div>' +
@@ -2195,7 +2262,7 @@ rpcLocal("Shelly.GetDeviceInfo").then(function (i) { DEVS[0].dname = i.name || "
   .then(function () { return listRead("", "zmanim_peers").catch(function () { return window.PEERS || []; }); })
   .then(function (ips) { var p = loadPeers(ips); if (!$("manage").open) { DE = null; dlist(); } return p; })
   .then(function () { if (!$("manage").open) { DE = null; dlist(); } })
-  .then(function () { BUSY0 = false; }, function () { BUSY0 = false; });
+  .then(function () { BUSY0 = false; kAsk(); if (window.KIND_ASK && location.hash === "#settings") kOpen(); }, function () { BUSY0 = false; });
 // keep status current: one device at a time, every 15 s
 // a device that didn't answer is tried again after 2 minutes, not every 15 s, so it doesn't hold up the others
 var BUSY = false;
