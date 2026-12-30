@@ -139,7 +139,7 @@ function gGo(i) {
 function gshow() {                               // the group switcher in the top bar
   var me = gMine();
   if (GROUPS.length > 1 && me >= 0) {
-    $("tbt").innerHTML = '<select id="grp" class="grp" aria-label="Group" onchange="gGo(+this.value)">' +
+    $("tbt").innerHTML = '<select id="grp" class="grp" aria-label="Main device" onchange="gGo(+this.value)">' +
       GROUPS.map(function (g, i) { return '<option value="' + i + '"' + (i === me ? " selected" : "") + ">" + esc(g[0]) + "</option>"; }).join("") + "</select>";
   } else $("tbt").textContent = "Zmanim Controller";
   if ($("manage").open) glist();
@@ -162,7 +162,7 @@ function glist() {
     if (!GE.some(function (g) { return g.self; })) GE.unshift({ name: DEVS[0].dname || "Main", ip: MYIP || "", self: true });
   }
   $("gvl").innerHTML = GE.map(function (g, i) {
-    return '<li class="dv"><input aria-label="Group name" placeholder="Group name" value="' + esc(g.name) + '" oninput="GE[' + i + '].name=this.value">' +
+    return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(g.name) + '" oninput="GE[' + i + '].name=this.value">' +
       (g.self ? '<span class="dv-self">This device</span>' :
         '<input aria-label="IP of its main device" placeholder="IP of its main device" inputmode="decimal" value="' + esc(g.ip) + '" oninput="GE[' + i + '].ip=this.value.trim()">' +
         '<button onclick="GE.splice(' + i + ',1);glist()">Remove</button>') + "</li>";
@@ -173,10 +173,10 @@ function gadd() { if (GE === null) glist(); GE.push({ name: "", ip: "", self: fa
 function gsave() {
   var m = $("gmsg"), list = GE.filter(function (g) { return g.self || g.ip || g.name; }), bad = null;
   list.forEach(function (g) {
-    if (!g.name.trim()) bad = "Every group needs a name";
-    else if (g.name.length > 30) bad = "Group names can be up to 30 characters";
+    if (!g.name.trim()) bad = "Every main device needs a name";
+    else if (g.name.length > 30) bad = "Names can be up to 30 characters";
     else if (!g.self && !/^\d+\.\d+\.\d+\.\d+$/.test(g.ip)) bad = "Not a valid IP address: " + (g.ip || "(empty)");
-    else if (!g.self && (g.ip === MYIP || DEVS.some(function (d) { return d.ip === g.ip; }))) bad = g.ip + " is in this group's device list. A device belongs to one group: move it to that group or remove it here first.";
+    else if (!g.self && (g.ip === MYIP || DEVS.some(function (d) { return d.ip === g.ip; }))) bad = g.ip + " is in this device list already. A device belongs to one main device: move it to that group or remove it here first.";
   });
   if (bad) { m.textContent = bad; return; }
   m.textContent = "Checking the main devices";
@@ -201,7 +201,7 @@ function gsave() {
     });
     return p.then(function () {
       GROUPS = keep; GE = null; gshow();
-      m.textContent = errs.length ? "Saved, except on " + errs.join("; ") : "Saved. " + (keep.length ? "Switch groups at the top of the page." : "No groups.");
+      m.textContent = errs.length ? "Saved, except on " + errs.join("; ") : "Saved. " + (keep.length ? "Switch between them at the top of the page." : "This is the only main device.");
     });
   }).catch(function (e) { m.textContent = "Not saved: " + e.message; });
 }
@@ -239,7 +239,7 @@ function dmove(i, gi) {                          // move a device to another gro
     DE.splice(i, 1);
     var mine = DEVS.filter(function (d) { return d.base && !d.sub && !(e.mac ? d.mac === e.mac : d.ip === e.ip); }).map(function (d) { return peerStr(d.ip, d.mac, d.core, d.sw); });
     return listWrite("", "zmanim_peers", mine);
-  }).then(function () { location.reload(); })
+  }).then(function () { again(); })
     .catch(function (x) { $("dmsg").textContent = "Not moved: " + g[0] + " didn't answer (" + x.message + "). Nothing was changed."; dlist(); });
 }
 // check it is the expected device, then find its zmanim script (the running script that defines webCmd)
@@ -396,7 +396,7 @@ function devRaw(d) {
   var p = rpcAt(d.base, "Schedule.List").then(function (r) { raw.jobs = r.jobs || []; })
     .then(function () {
       var kv = {};
-      return ["zmanim_skip", "zmanim_rules*", "zmanim_i*"].reduce(function (q, pat) {
+      return ["zmanim_s*", "zmanim_r*", "zmanim_i*", "zmanim_k*"].reduce(function (q, pat) {
         return q.then(function () { return kvMany(d.base, pat).then(function (o) { for (var k in o) kv[k] = o[k]; }); });
       }, Promise.resolve()).then(function () { raw.kv = kv; }, function () { raw.kv = null; });   // null: read keys one by one
     })
@@ -419,17 +419,22 @@ function loadSchedules(d) {                    // one request at a time: the mai
       var sp = jobSp(j);
       return { id: j.id, en: !!j.enable, t: ps && ps.t, d: ps && ps.d, a: a, sp: sp ? sp.v : undefined, sm: !!(sp && sp.sm), ts: j.timespec, fx: !!(ps && a !== null), m: m, ia: jobIa(j) };
     });
+    if (d === DEVS[0] && raw.kv) smsRead(raw.kv);
     function js(v, dflt) { try { return v === null || v === undefined ? dflt : JSON.parse(v); } catch (e) { return dflt; } }
     return kvOne(d, raw, "zmanim_skip").then(function (v) { d.sk = js(v, []); })
       .then(function () { return kvOne(d, raw, rkey(d)); }).then(function (v) { d.rj = rjDec(js(v, [])); })
       .then(function () { return kvOne(d, raw, ikey(d, "zmanim_in")); }).then(function (v) { d.inp = v === null ? "" : String(v); })
-      .then(function () { return kvOne(d, raw, ikey(d, "zmanim_ia")); }).then(function (v) { d.ia = v === null ? "" : String(v); });
+      .then(function () { return kvOne(d, raw, ikey(d, "zmanim_ia")); }).then(function (v) { d.ia = v === null ? "" : String(v); })
+      .then(function () { return kvOne(d, raw, "zmanim_kinds"); }).then(function (v) { d.kind = js(v, {})[d.sw] || ""; })
+      .then(function () { return kvOne(d, raw, "zmanim_rooms"); }).then(function (v) { d.room = js(v, {})[d.sw] || ""; })
+      .then(function () { return kvOne(d, raw, "zmanim_rocc"); }).then(function (v) { d.rocc = js(v, {})[d.sw] || OCD; })
+      .then(function () { return kvOne(d, raw, ikey(d, "zmanim_io")); }).then(function (v) { d.io = v === null ? "" : String(v); d.ld = true; });
   });
 }
 function refreshDev(d, withSchedules) {
   if (d.core === undefined) return Promise.resolve();
   return core(d, "")
-    .then(function (s) { d.sum = s; d.err = null; chNames(d); render(d); return chExpand(d, s); })
+    .then(function (s) { d.sum = s; s.at = performance.now(); d.err = null; chNames(d); render(d); return chExpand(d, s); })
     .then(function () { return thCard(d); })
     .then(function () { if (withSchedules) return loadSchedules(d).then(function () { render(d); }, function () {}); })
     .catch(function (e) { d.err = "Not reachable just now (" + e.message + ")"; cards(); });
@@ -460,6 +465,36 @@ function chExpand(d, s) {                        // first reply from a multi-rel
 // "Skip" on a schedule: script v8.8 and later skips Yom Tov only, older scripts Shabbos too
 function ytOnly(d) { return !!(d && d.sum && d.sum.v >= 88); }
 function skDays(d) { return ytOnly(d) ? "Yom Tov" : "Shabbos/Yom Tov"; }
+// ---- occupancy sensors (script v9.1). An output that is a sensor (zmanim_kinds) has a room (zmanim_rooms), and minutes
+// (zmanim_rocc {"0":[empty, longest without an answer]}). Every other output in that room gets zmanim_io, which tells its script whom to ask.
+var OC = 9999, OCD = [10, 120];                   // the minutes that mean "until room empty"; the usual minutes of a sensor
+function rkeyOf(n) { return String(n || "").trim().toLowerCase(); }
+function isSens(d) { return !!d && (d.kind === "sensor" || !!(d.sum && d.sum.sn)); }
+function ocSens(d) { return d && d.room ? DEVS.filter(function (x) { return x.kind === "sensor" && x.room && rkeyOf(x.room) === rkeyOf(d.room); })[0] || null : null; }
+function ocNew(d) { return !!(d && d.sum && d.sum.v >= 91); }
+function ocWhy(d) {                               // why "until room empty" can't be chosen here, or ""
+  return !ocNew(d) ? "“Until room empty” needs script v9.1 on this Shelly." : !d.room ? "“Until room empty” needs a room with an occupancy sensor. This output has no room yet: Settings, Manage devices." :
+    !ocSens(d) ? "“Until room empty” needs an occupancy sensor. " + d.room + " has none." : !ocNew(ocSens(d)) ? "“Until room empty” needs script v9.1 on the sensor's Shelly." : "";
+}
+function ocUses(rs) { return !!rs && String(rs).split(",").some(function (x, i) { return (i === 1 || i === 4) && +x === OC; }); }
+function ocSync() {                               // after loading or saving: every script knows its sensor
+  var all = DEVS.every(function (d) { return d.ld && !d.err && !d.dead && d.core !== undefined; }), p = Promise.resolve(), who = MYIP ? Promise.resolve(MYIP) : myIp().catch(function () { return ""; });
+  return who.then(function (me) {
+    DEVS.forEach(function (d) {
+      if (!d.ld || d.err || !ocNew(d)) return;
+      if ((d.kind === "sensor") !== !!d.sum.sn) p = p.then(function () { return core(d, "cmd=sens"); }).then(function () { return refreshDev(d); });
+      var x = d.kind === "sensor" ? null : ocSens(d), ip = x && (x.base ? x.ip : me), want = x && ip && x.core !== undefined ? JSON.stringify([ip, x.core, x.sw, x.rocc[0], x.rocc[1]]) : "";
+      if (want === d.io || (!want && !all)) return;   // a Shelly that doesn't answer now may be the sensor: keep what's there
+      p = p.then(function () { return want ? rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_io"), value: want }) : rpcAt(d.base, "KVS.Delete", { key: ikey(d, "zmanim_io") }); }).then(function () { d.io = want; });
+    });
+    return p;
+  }).catch(function () {});
+}
+function minTxt(s) { var m = Math.floor(s / 60); return m < 1 ? "less than a minute" : m < 120 ? m + " min" : Math.floor(m / 60) + " hours"; }
+function ocTxt(d) {                               // what a sensor sees
+  var n = d.sum && d.sum.sn; if (!n) return d.sum && !ocNew(d) ? "Needs script v9.1" : "Setting up";
+  return n[2] ? "Off for Shabbos / Yom Tov" : !n[1] ? "Off, the times aren't known" : n[0] < 0 ? "Starting up" : n[0] === 0 ? "Somebody is there" : "Empty for " + minTxt(n[0]);
+}
 // upcoming events for a device: zmanim events from the script + its fixed-time schedules, next 7 days
 function upcoming(d) {
   var s = d.sum; if (!s || s.ts === undefined) return [];
@@ -498,7 +533,7 @@ function statusNote(s) {
 }
 
 // ------------------------------------------------------------------ rendering
-function render(d) { hero(); cards(); if (d === SEL) details(); zshow(); }
+function render(d) { clockNow(); hero(); cards(); if (d === SEL) details(); zshow(); }
 
 // the Hebrew date of a day, with its parsha / Yom Tov / Chanukah etc., in Hebrew (Hebcal, loaded once from the internet)
 var HEB = {}, HEBT = 0, MONL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -587,7 +622,22 @@ function sinceTxt(t, s) {                         // "today 16:00", "yesterday 2
   return (a === b ? "today" : a === b - 1 ? "yesterday" : b - a < 7 ? DL[dd.getUTCDay()] : DN[dd.getUTCDay()] + " " + dd.getUTCDate() + "/" + (dd.getUTCMonth() + 1)) + " " + hm(t, s.off);
 }
 function cards() {
-  $("cards").innerHTML = DEVS.map(function (d, i) {
+  var G = [], by = {}, last = { h: "" };               // rooms in the order of their first device; what has no room comes last
+  DEVS.forEach(function (d, i) {
+    var k = rkeyOf(d.room), g = k ? by[k] : last;
+    if (!g) G.push(g = by[k] = { n: d.room, h: "", sen: null });
+    if (k && isSens(d) && !g.sen) g.sen = [d, i]; else g.h += card(d, i);
+  });
+  var wait = DEVS.some(function (d) { return !d.room && !d.ld && !d.err && !d.dead; });
+  $("cards").innerHTML = G.map(function (g) {
+    return '<section class="room"><div class="room-h"><h2>' + esc(g.n) + "</h2>" + (g.sen ? senLine(g.sen[0], g.sen[1]) : "") + "</div>" + (g.h ? '<div class="cards">' + g.h + "</div>" : '<p class="hint">Only the sensor is in this room.</p>') + "</section>";
+  }).join("") + (last.h ? '<section class="room">' + (G.length ? '<div class="room-h"><h2>' + (wait ? "Loading" : "No room") + "</h2></div>" : "") + '<div class="cards">' + last.h + "</div></section>" : "");
+}
+function senLine(d, i) {                          // the room's occupancy sensor, in its heading
+  var s = d.sum && d.sum.sn, there = !!(s && !s[2] && s[1] && s[0] === 0);
+  return '<button class="sen' + (there ? " is-there" : "") + '" onclick="pick(' + i + ')" aria-label="Occupancy sensor of ' + esc(d.room) + ": " + esc(d.err ? "not reachable" : ocTxt(d)) + ', open"><span class="lamp" aria-hidden="true"></span>' + esc(d.err ? "Sensor not reachable" : ocTxt(d)) + "</button>";
+}
+function card(d, i) {
     var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
     if (s) upcoming(d).some(function (e) { if ((e.on !== null || e.sp !== undefined) && !e.skip) { nx = e; return true; } });
     var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + atTxt(nx.t, s) : "Nothing scheduled this week";
@@ -603,6 +653,13 @@ function cards() {
       if (!note && tz.why) note = tz.why === "Off" ? "Temperature control is off" : tz.why;
     }
     var ready = s && d.core !== undefined && !d.dead;
+    if (isSens(d)) {                              // an occupancy sensor: no switch, only what it sees
+      var sn = s && s.sn, there = !!(sn && sn[0] === 0);
+      return '<article class="dev dev-oc' + (there ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '"><button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', occupancy sensor">' +
+        '<span class="lamp" aria-hidden="true"></span><span class="dev-txt"><span class="dev-name">' + esc(d.name) + "</span>" +
+        '<span class="dev-next">Occupancy sensor' + (d.ld && !d.room ? ", needs a room" : "") + '</span><span class="dev-now oc-now">' + esc(ocTxt(d)) + "</span>" + (d.err ? '<span class="dev-note">' + esc(d.err) + "</span>" : "") + "</span></button></article>";
+    }
+    if (s && s.wt) setTxt = "On until room empty";
     if (tz) return tcard(d, i, tz, on, ready, setTxt, nextTxt, note);
     return '<article class="dev' + (on ? " is-on" : "") + (d === SEL ? " is-sel" : "") + (ready ? "" : " is-wait") + '">' +
       '<button class="dev-head" onclick="pick(' + i + ')" aria-label="' + esc(d.name) + ', schedules and details">' +
@@ -612,11 +669,36 @@ function cards() {
           (setTxt ? '<span class="dev-next">' + esc(setTxt) + "</span>" : "") +
           (nextTxt ? '<span class="dev-next">' + esc(nextTxt) + "</span>" : "") +
           (note ? '<span class="dev-note">' + esc(note) + "</span>" : "") + "</span>" +
-      "</button>" +
+      "</button>" + smsMark(d, i) +
       tgl(on, "sw(" + i + "," + (on ? 0 : 1) + ")", d.name, !ready) +
     "</article>";
-  }).join("");
 }
+// Which outputs a text message can switch: the website keeps that on this Shelly (zmanim_sms, zmanim_sms_2, ...: [[":0", room, who, text, text], ...]),
+// so the mark is there on the local IP address too. Nothing is kept there when the site has no SMS.
+var SMSL = {};
+function smsRead(kv) {
+  var o = {}; Object.keys(kv).forEach(function (k) { if (!/^zmanim_sms(_\d+)?$/.test(k)) return; try { JSON.parse(kv[k]).forEach(function (x) { o[x[0]] = x; }); } catch (e) { } });
+  if (JSON.stringify(o) !== JSON.stringify(SMSL)) { SMSL = o; cards(); }
+}
+function smsKey(d) { return (d.base ? d.base.replace(/^https?:\/\//, "") : "") + ":" + d.sw; }
+function smsMark(d, i) {
+  return SMSL[smsKey(d)] ? '<button class="smsm" onclick="smsShow(' + i + ')" aria-label="' + esc(d.name) + ': SMS, show how"><i><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 1h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H7l-4 4v-4H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2z"/></svg>SMS</i></button>' : "";
+}
+function smsShow(i) {
+  var d = DEVS[i], x = SMSL[smsKey(d)]; if (!x) return;
+  $("smsd-in").innerHTML = "<h2>" + esc(d.name) + '</h2><p class="hint">Can be controlled by text</p><h3>Room</h3><p>' + esc(x[1]) + "</p><h3>Texts that work</h3><div>" + x.slice(3).map(function (t) { return '<span class="smsq">' + esc(t) + "</span>"; }).join("") + "</div><h3>Who may text</h3><p>" + esc(x[2]) + "</p>";
+  $("smsd").showModal();
+}
+// today's date and the time on this Shelly's own clock, not the phone's: a wrong clock shows at once
+function clockNow() {
+  var s = DEVS[0].sum, el = $("now"), t, d; if (!el) return;
+  if (!s) { el.textContent = "\u00a0"; return; }
+  if (!s.ts) { el.textContent = "The clock of this Shelly isn't set"; return; }
+  t = s.ts + (performance.now() - s.at) / 1000; d = local(t, s.off);
+  var x = DL[d.getUTCDay()] + " " + d.getUTCDate() + " " + MONL[d.getUTCMonth()] + " " + d.getUTCFullYear(), h = "<span>" + x + "</span> <b>" + hm(t, s.off) + "</b>";
+  if (el.innerHTML !== h) el.innerHTML = h;
+}
+setInterval(clockNow, 1000);
 // a temperature card: name; the pool now with heating / idle and the set-point - / +; then the set-point, override and next change
 function tcard(d, i, tz, on, ready, setTxt, nextTxt, note) {
   var v = d.ovp !== undefined ? d.ovp : tz.sp !== null ? tz.sp : tz.ss;
@@ -676,7 +758,7 @@ function pick(i) {
   ED = null; msg(""); if ($("cpbox")) cpclose();
   if (SEL) sreset();
   document.body.classList.toggle("sheet-open", !!SEL);
-  if (SEL) { tab("sch"); sform(); $("sform").hidden = true; $("sadd").hidden = false; }
+  if (SEL) { OCF = null; tab(isSens(SEL) ? "oc" : "sch"); sform(); $("sform").hidden = true; $("sadd").hidden = false; }
   cards(); details();
   if (SEL) { $("sheet-in").scrollTop = 0; $("det-close").focus(); refreshDev(d, true); thShow(d); }
 }
@@ -684,7 +766,7 @@ var TAB = "sch";
 function tab(t) {
   TAB = t;
   if (t === "tmp") thRender();
-  ["sch", "up", "hist", "tmp"].forEach(function (k) {
+  ["sch", "up", "hist", "tmp", "oc"].forEach(function (k) {
     $("t-" + k).hidden = k !== t;
     var b = $("tb-" + k); b.setAttribute("aria-selected", k === t); b.classList.toggle("on", k === t);
   });
@@ -700,7 +782,8 @@ function details() {
   var d = SEL, s = d.sum;
   $("det-name").textContent = d.name;
   $("det-bar").classList.toggle("is-on", !!(s && s.relay));
-  $("det-state").innerHTML = s ? tgl(s.relay, "sw(DEVS.indexOf(SEL)," + (s.relay ? 0 : 1) + ")", d.name, d.core === undefined || d.dead) : "";
+  var oc = isSens(d); $("tb-sch").hidden = $("tb-up").hidden = oc; $("tb-oc").hidden = !oc; if (oc) ocShow(d);
+  $("det-state").innerHTML = oc ? "" : s ? tgl(s.relay, "sw(DEVS.indexOf(SEL)," + (s.relay ? 0 : 1) + ")", d.name, d.core === undefined || d.dead) : "";
   var up = upcoming(d);
   $("up").innerHTML = !s ? '<li class="empty">Loading</li>' : up.length ? up.map(function (e) {
     var spx = e.sp !== undefined;
@@ -716,6 +799,26 @@ function details() {
   slist(); ishow();
 }
 
+var OCF = null;                                   // the sensor whose minutes are in the form
+function ocShow(d) {
+  var l = DEVS.filter(function (x) { return x !== d && x.kind !== "sensor" && d.room && rkeyOf(x.room) === rkeyOf(d.room); });
+  $("oc-now").textContent = ocTxt(d);
+  $("oc-room").textContent = !d.room ? "It has no room yet. Choose one in Settings, Manage devices." : "Room: " + d.room + ". " +
+    (l.length ? "“Until room empty” can be used on: " + l.map(function (x) { return x.name; }).join(", ") + "." : "No lights are in this room yet. Put them in it in Settings, Manage devices.");
+  if (OCF !== d) { OCF = d; $("oc1").value = (d.rocc || OCD)[0]; $("oc2").value = (d.rocc || OCD)[1]; $("ocmsg").textContent = ""; }
+}
+function ocSave() {
+  var d = SEL, a = Math.round(+$("oc1").value), b = Math.round(+$("oc2").value);
+  if (!(a >= 1 && a <= 240)) { $("ocmsg").textContent = "Minutes empty must be 1 to 240"; return; }
+  if (!(b >= 5 && b <= 720)) { $("ocmsg").textContent = "Without an answer must be 5 to 720 minutes"; return; }
+  $("ocmsg").textContent = "Saving";
+  mapSet(d.base, "zmanim_rocc", d.sw, [a, b]).then(function () { d.rocc = [a, b]; return ocSync(); })
+    .then(function () { $("ocmsg").textContent = "Saved. It counts from the next press."; }).catch(function (e) { $("ocmsg").textContent = "Failed: " + e.message; });
+}
+function mapSet(base, key, sw, v) {               // one output's value in a map on its device
+  return rpcAt(base, "KVS.Get", { key: key }).then(function (r) { return JSON.parse(r.value) || {}; }).catch(function () { return {}; })
+    .then(function (m) { if (v) m[sw] = v; else delete m[sw]; return rpcAt(base, "KVS.Set", { key: key, value: JSON.stringify(m) }); });
+}
 // scripts before v8.9 say "Havdalah": shown as Motzei
 function mz(w) { return String(w).replace(/^((?:Boot restore \(|boot \()?)Havdalah/, "$1Motzei"); }
 function hwhy(d, w) {                            // the Shelly's own source names, in plain words
@@ -757,7 +860,7 @@ function slist() {
 
 // ---- copy schedules to another device or output
 var CP = null;                                    // { d: source, items: [{j}|{r}], label }
-function cptargets(src) { return DEVS.filter(function (x) { return x !== src && x.core !== undefined && !x.dead; }); }
+function cptargets(src) { return DEVS.filter(function (x) { return x !== src && x.core !== undefined && !x.dead && !isSens(x); }); }
 function cpopen(kind, i) {
   var d = SEL, items = [], label;
   if (kind === "all") {
@@ -796,7 +899,7 @@ function cpgo() {
   if (!CP) return;
   var v = $("cpto").value, src = CP.d, items = CP.items;
   var ts = (v === "*" ? cptargets(src) : [DEVS[+v]]).filter(function (t) { return items.some(function (it) { return cpfits(it, t); }); });
-  var done = [], skipped = [], errs = [];
+  var done = [], skipped = [], errs = [], nosens = [];
   msg("Copying");
   ts.reduce(function (p, t) {
     return p.then(function () {
@@ -805,6 +908,7 @@ function cpgo() {
         var rj = (t.rj || []).slice(), newR = 0, q = Promise.resolve();
         items.forEach(function (it) {
           if (!cpfits(it, t)) return;               // temperature only to temperature outputs, on/off only to the others
+          if (ocUses(it.r ? it.r[5] : it.j.ia) && ocWhy(t)) { nosens.push(t.name); return; }
           if (it.r) {
             if (rj.some(function (x) { return same(x.slice(0, 4), it.r.slice(0, 4)); })) { skipped.push(t.name); return; }
             rj.push(it.r.slice()); newR++;
@@ -831,6 +935,7 @@ function cpgo() {
     cpclose();
     msg((done.length ? "Copied to " + uniq(done).join(", ") + "." : "Nothing copied.") +
       (skipped.length ? " Already there on " + uniq(skipped).join(", ") + "." : "") +
+      (nosens.length ? " Left out, no occupancy sensor in the room: " + uniq(nosens).join(", ") + "." : "") +
       (errs.length ? " Failed: " + errs.join("; ") : ""));
   });
 }
@@ -893,21 +998,21 @@ function jcalls(d, on, ia, sp, sm) {             // a time schedule: switch, plu
 function itxt(rs) {
   if (!rs) return "Press does nothing";
   var p = rs.split(",").map(Number);
-  function a(on, m) { return (on ? "on" : "off") + (m ? " for " + m + " min" : ""); }
+  function a(on, m) { return (on ? "on" : "off") + (m === OC ? " until room empty" : m ? " for " + m + " min" : ""); }
   return "Press: " + a(p[0], p[1]) + (p[1] ? (p[2] ? ", again: " + a(p[3], p[4]) : ", again: nothing") : "");
 }
 function isent(rs) {                            // the rule in words: "a press turns it on for 20 min; a second press ..."
   if (!rs) return "a press does nothing";
   var p = rs.split(",").map(Number);
-  function a(on, m) { return "turns it " + (on ? "on" : "off") + (m ? " for " + m + " min" : " until the next schedule"); }
-  return "a press " + a(p[0], p[1]) + (p[1] ? "; a second press within that time " + (p[2] ? a(p[3], p[4]) : "does nothing") : "");
+  function a(on, m) { return "turns it " + (on ? "on" : "off") + (m === OC ? " until room empty" : m ? " for " + m + " min" : " until the next schedule"); }
+  return "a press " + a(p[0], p[1]) + (p[1] ? "; a second press before that " + (p[2] ? a(p[3], p[4]) : "does nothing") : "");
 }
-function itag(d, rs) { return ion(d) && rs !== undefined && rs !== null ? '<span class="tag">' + esc(itxt(rs)) + "</span>" : ""; }
+function itag(d, rs) { return ion(d) && rs !== undefined && rs !== null ? '<span class="tag">' + esc(itxt(rs)) + "</span>" + (ocUses(rs) && d.ld && ocWhy(d) ? '<span class="tag tag-w">No sensor in its room: ends after ' + OCD[1] / 60 + " hours</span>" : "") : ""; }
 function ipShow() {                              // the output's input settings, in Manage devices
   var d = OD; if (!d) return;
   var ok = iok(d), on = ok && ion(d);
   $("iold").hidden = ok; $("iset").hidden = !ok;
-  $("ien").checked = on; $("ish").checked = ok && String(d.inp || "").charAt(2) === "1"; $("ish").disabled = !on;
+  $("ien").checked = on; $("ish").checked = ok && (!on || String(d.inp || "").charAt(2) === "1"); $("ish").disabled = !on;          // first time on: "Ignore it on Shabbos and Yom Tov" is ticked
   $("inow").hidden = !on;
   if (on) $("inow").textContent = "Right now: " + isent(d.ia) +
     (String(d.inp).charAt(2) === "1" && d.sum && d.sum.holy ? " (but it's Shabbos/Yom Tov, so presses are ignored)" : "") + ".";
@@ -917,20 +1022,25 @@ function ishow() {                               // input part of the schedule f
   var ok = iok(d), on = ok && ion(d);
   $("ifm").hidden = !on || $("sac").value === "sp";
   var act = $("iac").value === "1", tm = act && $("im1").value === "1";
-  $("ifirst").hidden = !act; $("in1").hidden = !tm; $("isec").hidden = !tm;
-  var s2 = $("is2").value !== "0";
+  var no = ocWhy(d), oc1 = act && $("im1").value === "2", s2 = $("is2").value !== "0";
+  [["im1", "ia1"], ["im2", "is2"]].forEach(function (x) { var o = $(x[0]).options[2], off = $(x[1]).value === "off"; o.disabled = !!no || off; if (off && $(x[0]).value === "2") $(x[0]).value = "0"; });
+  oc1 = act && $("im1").value === "2"; tm = act && $("im1").value === "1";
+  $("ioc").hidden = !act; $("ioc").textContent = no || "“Until room empty”: " + d.room + " must be empty for " + ocSens(d).rocc[0] + " minutes. A schedule still switches it on time, and on Shabbos and Yom Tov the sensor is off, so such a press does nothing.";
+  $("ifirst").hidden = !act; $("in1").hidden = !tm; $("isec").hidden = !(tm || oc1);
   $("im2l").hidden = !s2; $("in2").hidden = !(s2 && $("im2").value === "1");
 }
 function ifill(rs) {
   var p = rs ? rs.split(",").map(Number) : null;
   $("iac").value = p ? "1" : "0";
-  $("ia1").value = p && !p[0] ? "off" : "on"; $("im1").value = p && p[1] ? "1" : "0"; $("in1").value = (p && p[1]) || 20;
-  $("is2").value = p && p[2] ? (p[3] ? "on" : "off") : "0"; $("im2").value = p && p[4] ? "1" : "0"; $("in2").value = (p && p[4]) || 20;
+  function m(x) { return x === OC ? "2" : x ? "1" : "0"; }
+  $("ia1").value = p && !p[0] ? "off" : "on"; $("im1").value = p ? m(p[1]) : "0"; $("in1").value = (p && p[1] !== OC && p[1]) || 20;
+  $("is2").value = p && p[2] ? (p[3] ? "on" : "off") : "0"; $("im2").value = p ? m(p[4]) : "0"; $("in2").value = (p && p[4] !== OC && p[4]) || 20;
   ishow();
 }
 function iread() {                               // the form's rule, or false if a number is wrong
   if ($("iac").value !== "1") return "";
   function mins(sel, inp) {
+    if ($(sel).value === "2") { var no = ocWhy(SEL); if (no) { msg(no); throw 0; } return OC; }
     if ($(sel).value !== "1") return 0;
     var m = Math.round(+$(inp).value);
     if (!(m >= 1 && m <= 720)) { msg("Press minutes must be between 1 and 720"); throw 0; }
@@ -973,7 +1083,7 @@ function iforce(d) {                            // after a change: put the rule 
   if (best) return rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_ia"), value: best.ia }).then(function () { d.ia = best.ia; if (d === SEL) ishow(); if (d === OD) ipShow(); });
 }
 function isave() {                               // tick boxes: save on the device, input Detached, schedules carry a press rule
-  var d = OD, en = $("ien").checked, sh = en && $("ish").checked;
+  var d = OD, en = $("ien").checked, sh = $("ish").checked;
   $("imsg").textContent = "Saving";
   var p = rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_in"), value: (en ? "1" : "0") + "," + (sh ? "1" : "0") })
     .then(function () { return rpcAt(d.base, "Switch.SetConfig", { id: d.sw, config: { in_mode: "detached" } }); });
@@ -1333,7 +1443,7 @@ function ssave() {
   if (!days.length) { msg("Pick at least one day"); return; }
   if (!/^\d\d:\d\d$/.test(t)) { msg("Enter a time"); return; }
   var ts = "0 " + (+t.slice(3)) + " " + (+t.slice(0, 2)) + " * * " + (days.length === 7 ? "*" : days.map(function (x) { return SD[x]; }).join(","));
-  var p = { enable: true, timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? ia : null) }, sk = $("ssk").checked;
+  var p = { enable: true, timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? ia && ia + "," + (+t.slice(0, 2) * 60 + +t.slice(3)) : null) }, sk = $("ssk").checked;
   if (typeof ED === "string") {                   // zman schedule changed into a fixed-time one
     var zi = +ED.slice(1);
     after(rpcAt(d.base, "Schedule.Create", p).then(function (c) { return skset(d, c.id, sk); }))
@@ -1446,7 +1556,7 @@ function zsave() {
     .then(function (b) {
       if (b === "" || (b && b.indexOf("#zmanim v2") !== 0)) throw new Error("There's no times file for " + (L.name || L.id) + " on GitHub yet. If you've just added it, wait a minute and try again.");
       var errs = [], ok = 0;
-      m.textContent = GROUPS.length > 1 ? "Finding the devices in every group" : "Saving";
+      m.textContent = GROUPS.length > 1 ? "Finding every device on this site" : "Saving";
       return gall().then(function (devs) {
       m.textContent = "Saving";
       return devs.reduce(function (p, d) {
@@ -1850,6 +1960,7 @@ function oeditAt(i, sw) {                         // from a row of the device li
   var e = DE[i], base = e.self ? "" : "http://" + e.oip;
   var d = DEVS.filter(function (x) { return (x.base || "") === base && (sw < 0 || x.sw === sw); })[0];
   if (!d) { $("dmsg").textContent = "Save the devices first, then open its settings."; return; }
+  if (isSens(d)) { location.hash = ""; setTimeout(function () { if (SEL !== d) pick(DEVS.indexOf(d)); }, 60); return; }
   oedit(d);
 }
 function oedit(d) {
@@ -1880,6 +1991,67 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
+// ---- what each output is: lights, heating, air con or something else. Kept on its own device as zmanim_kinds {"0":"light"}
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
+function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
+  if (e.kl) return e.kl;
+  var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
+  function next(n) {
+    return n > 3 ? null : rpcAt(base, "Switch.GetConfig", { id: n }).then(function (c) { outs.push({ sw: n, name: c.name || "" }); return next(n + 1); }, function (x) { if (!outs.length && n === 0) throw x; });
+  }
+  e.kl = Promise.resolve(next(0)).then(function () { return rpcAt(base, "KVS.Get", { key: "zmanim_kinds" }).then(function (r) { return JSON.parse(r.value) || {}; }).catch(function () { return {}; }); })
+    .then(function (k) { e.kinds = k; return rpcAt(base, "KVS.Get", { key: "zmanim_rooms" }).then(function (r) { return JSON.parse(r.value) || {}; }).catch(function () { return {}; }); })
+    .then(function (k) { e.rooms = k; e.rnew = {}; e.was = JSON.parse(JSON.stringify(e.kinds)); return rpcAt(base, "KVS.GetMany", { match: "thermo_z*" }).catch(function () { return null; }); })
+    .then(function (r) {
+      var it = r && r.items || [], keys = Array.isArray(it) ? it.map(function (x) { return x.key; }) : Object.keys(it);
+      e.th = keys.map(function (k) { return +k.slice(8); });
+      if (e.fresh && outs.length > 1) e.chs = outs.map(function (o) { return { sw: o.sw, name: o.name, orig: o.name }; });
+      e.outs = outs; return e;
+    });
+  e.kl.catch(function () { e.kl = null; });
+  return e.kl;
+}
+function kTodo(e) { return (e.outs || []).filter(function (o) { return !e.kinds[o.sw] && e.th.indexOf(o.sw) < 0; }); }
+function kSel(i, sw) {                            // the choice for one output of device i
+  var e = DE[i], v; if (!e.outs) return "";
+  if (e.th.indexOf(sw) >= 0) return '<span class="dv-k">Heating</span>' + rSel(i, sw, "heat");
+  v = e.kinds[sw] || "";
+  return '<select class="dv-k' + (v ? "" : " todo") + '" aria-label="What is ' + esc(((e.chs || []).filter(function (c) { return c.sw === sw; })[0] || e).name || "it") + '?" onchange="kSet(' + i + "," + sw + ',this)">' +
+    (v ? "" : '<option value="">What is it?</option>') + KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === v ? " selected" : "") + ">" + k[1] + "</option>"; }).join("") + "</select>" + rSel(i, sw, v);
+}
+function rAll() {                                 // the names of the rooms so far
+  var o = {}; function add(n) { n = String(n || "").trim(); if (n && !(rkeyOf(n) in o)) o[rkeyOf(n)] = n; }
+  DEVS.forEach(function (d) { add(d.room); }); (DE || []).forEach(function (e) { for (var k in e.rooms || {}) add(e.rooms[k]); });
+  return Object.keys(o).sort().map(function (k) { return o[k]; });
+}
+function rAsk(e, sw) { return e.kinds[sw] === "sensor" ? !String(e.rooms[sw] || "").trim() : e.rnew[sw] ? !String(e.rooms[sw] || "").trim() : !!e.fresh && e.rooms[sw] === undefined; }   // must still be chosen
+function rSel(i, sw, kind) {                      // the room of one output: asked for every new one ("No room" is an answer), a sensor must have one
+  var e = DE[i], v = e.rooms[sw], need = rAsk(e, sw), sen = kind === "sensor";
+  if (e.rnew[sw]) return '<input class="dv-k dv-r' + (need ? " todo" : "") + '" id="rn' + i + "-" + sw + '" maxlength="40" aria-label="Name of the new room" placeholder="Name of the new room" value="' + esc(v || "") + '" oninput="rType(' + i + "," + sw + ',this)">';
+  return '<select class="dv-k dv-r' + (need ? " todo" : "") + '" aria-label="Which room is it in?" onchange="rSet(' + i + "," + sw + ',this)">' +
+    (need ? '<option value="?" selected>Which room?</option>' : "") + rAll().map(function (n) { return '<option' + (rkeyOf(n) === rkeyOf(v) ? " selected" : "") + ">" + esc(n) + "</option>"; }).join("") + '<option value="+">New room…</option>' +
+    (sen ? "" : '<option value=""' + (!need && !v ? " selected" : "") + ">No room</option>") + "</select>";
+}
+function rSet(i, sw, el) {
+  var e = DE[i]; if (el.value === "?") return; e.rch = true;
+  if (el.value === "+") { e.rnew[sw] = true; e.rooms[sw] = ""; dlist(); $("rn" + i + "-" + sw).focus(); return; }
+  e.rooms[sw] = el.value; dlist();
+}
+function rType(i, sw, el) { DE[i].rooms[sw] = el.value.slice(0, 40); DE[i].rch = true; el.classList.toggle("todo", rAsk(DE[i], sw)); }
+function rBad() {                                 // what is missing or double, or ""
+  var seen = {}, bad = "", L = [];
+  DEVS.forEach(function (d) { if (d.kind === "sensor" && d.room && !(DE || []).some(function (e) { return e.outs && (e.self ? !d.base : d.base === "http://" + e.oip); }) && (DE || []).some(function (e) { return e.self ? !d.base : d.base === "http://" + e.oip; })) L.push([d.room, d.name]); });
+  DE.forEach(function (e) { (e.outs || []).forEach(function (o) { if (e.kinds[o.sw] === "sensor" && e.th.indexOf(o.sw) < 0) L.push([String(e.rooms[o.sw] || "").trim(), (e.outs.length > 1 && (((e.chs || []).filter(function (c) { return c.sw === o.sw; })[0] || {}).name || "output " + (o.sw + 1))) || e.name || e.ip]); }); });
+  DE.forEach(function (e) { (e.outs || []).forEach(function (o) { if (!bad && e.kinds[o.sw] !== "sensor" && rAsk(e, o.sw)) bad = (e.rnew[o.sw] ? "Type the name of the new room for " : "Choose which room ") + ((e.outs.length > 1 && ((e.chs || []).filter(function (c) { return c.sw === o.sw; })[0] || {}).name) || (e.outs.length > 1 ? "output " + (o.sw + 1) : "") || e.name || e.ip) + (e.rnew[o.sw] ? "" : " is in, or No room") + ", then press Save devices."; }); });
+  L.forEach(function (x) { if (bad) return; if (!x[0]) bad = "Choose which room " + (x[1] || "the sensor") + " is in, then press Save devices."; else if (rkeyOf(x[0]) in seen) bad = x[0] + " has a sensor already: " + seen[rkeyOf(x[0])] + "."; else seen[rkeyOf(x[0])] = x[1] || "the sensor"; });
+  return bad;
+}
+function kSet(i, sw, el) { if (!el.value) return; DE[i].kinds[sw] = el.value; DE[i].kch = true; dlist(); }
+function kAll() {                                 // reads them all, then shows the list again
+  if (!DE) return; var L = DE;
+  L.filter(function (e) { return !e.outs && (e.self || e.oip); }).reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function () {}); }); }, Promise.resolve())
+    .then(function () { if (DE === L) dlist(); });
+}
 function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 89 -> v8.9
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
@@ -1890,20 +2062,52 @@ function dlist() {
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
       (e.v ? '<span class="dv-v" title="Script version">' + e.v + "</span>" : "") +
-      (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
-        '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()">' +
+      (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? kSel(i, (e.outs || [{ sw: 0 }])[0].sw) + '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
+        '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()"' + (e.fresh ? ' onchange="dip(' + i + ')"' : "") + ">" +
+        (!(e.chs || []).length && e.outs ? kSel(i, e.outs[0].sw) : "") +
         '<button onclick="ddel(' + i + ')">Remove</button>' +
-        (!(e.chs || []).length && e.oip ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") +
-        (GROUPS.length > 1 && e.ip === e.oip && e.oip ? '<select class="dv-mv" aria-label="Move to another group" onchange="dmove(' + i + ',+this.value)"><option value="">Move to…</option>' +
+        (!(e.chs || []).length && e.oip && !e.fresh ? '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") +
+        (GROUPS.length > 1 && e.ip === e.oip && e.oip ? '<select class="dv-mv" aria-label="Move to another main device" onchange="dmove(' + i + ',+this.value)"><option value="">Move to…</option>' +
           GROUPS.map(function (g, gi) { return g[1] === MYIP ? "" : '<option value="' + gi + '">' + esc(g[0]) + "</option>"; }).join("") + "</select>" : "")) + "</li>" +
       (e.chs || []).map(function (c, k) {                 // outputs of a multi-relay device
-        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' +
-          ((e.self || e.oip) ? '<button onclick="oeditAt(' + i + ',' + c.sw + ')">Settings</button>' : "") + "</li>";
+        return '<li class="dv dv-ch"><span class="dv-out">Output ' + (c.sw + 1) + '</span><input aria-label="Name of output ' + (c.sw + 1) + '" placeholder="Name of output ' + (c.sw + 1) + '" value="' + esc(c.name) + '" oninput="DE[' + i + '].chs[' + k + '].name=this.value">' + kSel(i, c.sw) +
+          ((e.self || e.oip) && !e.fresh ? '<button onclick="oeditAt(' + i + ',' + c.sw + ')">Settings</button>' : "") + "</li>";
       }).join("");
   }).join("");
+  var R = rAll(); $("rvb").hidden = !R.length;
+  $("rvl").innerHTML = R.map(function (n) { return '<li class="dv"><input maxlength="40" aria-label="Name of the room ' + esc(n) + '" value="' + esc(n) + '" onchange="rRen(this)" data-n="' + esc(n) + '"></li>'; }).join("");
 }
-function dadd() { if (DE === null) dlist(); DE.push({ ip: "", oip: "", mac: "", name: "", orig: "", self: false }); dlist(); }
+function rRen(el) {                               // another name for a room: on every output that is in it
+  var old = el.dataset.n, n = el.value.trim(), no = DE.filter(function (e) { return !e.outs && (e.self || e.oip); })[0];
+  if (!n) { el.value = old; return; }
+  if (no) { el.value = old; $("dmsg").textContent = (no.name || no.ip) + " doesn't answer, so its rooms can't be changed now. Try again when it does."; return; }
+  DE.forEach(function (e) { for (var k in e.rooms || {}) if (rkeyOf(e.rooms[k]) === rkeyOf(old)) { e.rooms[k] = n; e.rch = true; } });
+  DEVS.forEach(function (d) { if (rkeyOf(d.room) === rkeyOf(old)) d.room = n; });
+  dlist(); $("dmsg").textContent = old + " becomes " + n + " when you press Save devices.";
+}
+function dadd() { if (DE === null) dlist(); DE.push({ ip: "", oip: "", mac: "", name: "", orig: "", self: false, fresh: true }); dlist(); }
+function dip(i) {                                 // a new device's address is typed: read its outputs, so type and room are asked at once
+  var e = DE[i]; if (!e || !e.fresh || !/^\d+\.\d+\.\d+\.\d+$/.test(e.ip) || (e.outs && e.oip === e.ip)) return;
+  var ip = e.oip = e.ip; e.outs = e.kl = null; e.chs = []; e.mac = ""; $("dmsg").textContent = "Reading its outputs";
+  rpcAt("http://" + ip, "Shelly.GetDeviceInfo").then(function (d) { e.mac = String(d.mac || "").toLowerCase(); if (!e.name) e.name = e.orig = d.name || ""; return kLoad(e); })
+    .then(function () { if (e.ip !== ip) return; $("dmsg").textContent = "Choose what each output is and its room, then press Save devices."; dlist(); }, function (x) { e.kl = null; $("dmsg").textContent = ip + " doesn't answer (" + x.message + ")"; });
+}
 function ddel(i) { DE.splice(i, 1); dlist(); }
+
+// Asks when some output has no kind yet, on the website and on the local IP address
+function kAsk() {
+  var seen = {}, todo = 0;
+  DEVS.reduce(function (p, d) {
+    return p.then(function () {
+      var b = d.base || ""; if (seen[b] || d.err) return null; seen[b] = 1;
+      var e = { self: !b, ip: b.slice(7), oip: b.slice(7) };
+      return kLoad(e).then(function () { todo += kTodo(e).length; }).catch(function () {});
+    });
+  }, Promise.resolve()).then(function () { $("kask").hidden = !todo; if (location.hash === "#settings" && (window.WEB || todo) && !$("manage").open) kOpen(); });
+}
+// load the page again. Inside the website it is in a frame, which only the page around it can load again
+function again() { if (window.WEB_GO && parent !== window) parent.postMessage({ go: location.hash === "#settings" ? "set" : "zm", again: 1 }, "*"); else location.reload(); }
+function kOpen() { location.hash = "#settings"; $("manage").open = true; setTimeout(function () { $("manage").scrollIntoView(); }, 50); }
 
 // ---- find devices: scan this network for Shellys running the zmanim script
 var FIND = null;                                 // { run, list: [{ip, mac, name, model, zm}] }
@@ -1970,8 +2174,9 @@ function frender(msg) {
 function dfadd(i) {
   var x = FIND.list[i]; if (!x || x.added) return;
   x.added = true;
-  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.name, self: false, chs: [] });
-  dlist(); frender(); $("dmsg").textContent = "Added " + (x.name || x.ip) + ". Press Save devices to keep it.";
+  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.name, self: false, fresh: true, chs: [] });
+  dlist(); frender(); $("dmsg").textContent = "Added " + (x.name || x.ip) + ". Choose what each output is and its room, then press Save devices.";
+  kAll();
 }
 function dsave() {
   var ips = [], bad = null;
@@ -1982,8 +2187,40 @@ function dsave() {
   } });
   if (bad) { $("dmsg").textContent = "Not a valid IP address: " + bad; return; }
   if (DE.some(function (e) { return e.name.length > 40 || (e.chs || []).some(function (c) { return c.name.length > 40; }); })) { $("dmsg").textContent = "Names can be up to 40 characters"; return; }
+  // a new device: what is each output?
+  var ask = DE.filter(function (e) { return e.fresh && !e.outs; });
+  if (ask.length) {
+    $("dmsg").textContent = "Reading the outputs";
+    ask.reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function (x) { throw new Error(e.ip + " doesn't answer (" + x.message + ")"); }); }); }, Promise.resolve())
+      .then(function () { dlist(); dsave(); }).catch(function (x) { dlist(); $("dmsg").textContent = x.message; });
+    return;
+  }
+  var un = DE.filter(function (e) { return e.fresh && kTodo(e).length; })[0];
+  if (un) { $("dmsg").textContent = "Choose what each output of " + (un.name || un.ip) + " is, then press Save devices."; var f = $("dvl").querySelector("select.todo"); if (f) f.focus(); return; }
+  var rb = rBad(); if (rb) { $("dmsg").textContent = rb; var rf = $("dvl").querySelector(".dv-r.todo"); if (rf) rf.focus(); return; }
   $("dmsg").textContent = "Saving";
-  var errs = [], p = listWrite("", "zmanim_peers", ips);
+  var errs = [], p = Promise.resolve();
+  DE.forEach(function (e) {
+    if (!e.kch && !e.rch) return;
+    var b = e.self ? "" : "http://" + e.ip, ro = {}; function bad(x) { errs.push((e.name || e.ip) + ": " + x.message); }
+    Object.keys(e.rooms).forEach(function (k) { var n = String(e.rooms[k] || "").trim(), a = rAll().filter(function (x) { return rkeyOf(x) === rkeyOf(n); })[0]; if (n) ro[k] = a || n; });
+    p = p.then(function () { return rpcAt(b, "KVS.Set", { key: "zmanim_rooms", value: JSON.stringify(ro) }).catch(bad); });
+    e.outs.forEach(function (o) {
+      var sen = e.kinds[o.sw] === "sensor"; if (sen === (e.was[o.sw] === "sensor")) return;
+      // a new sensor: its own schedules off, its input only read by the script, and no power after a power cut until the script knows it isn't Shabbos
+      p = p.then(function () { return rpcAt(b, "Switch.SetConfig", { id: o.sw, config: sen ? { in_mode: "detached", initial_state: "off" } : { initial_state: "restore_last" } }); })
+        .then(function () { return sen ? rpcAt(b, "Input.SetConfig", { id: o.sw, config: { type: "switch", enable: true } }) : null; })
+        .then(function () { return sen ? rpcAt(b, "Schedule.List") : null; })
+        .then(function (r) {
+          return (r && r.jobs || []).filter(function (j) { var c = j.calls && j.calls[0]; return j.enable && c && /^switch\./i.test(c.method) && c.params && (c.params.id || 0) === o.sw; })
+            .reduce(function (q, j) { return q.then(function () { return rpcAt(b, "Schedule.Update", { id: j.id, enable: false }); }); }, Promise.resolve());
+        }).catch(bad);
+    });
+    if (e.kch) p = p.then(function () {
+      return rpcAt(e.self ? "" : "http://" + e.ip, "KVS.Set", { key: "zmanim_kinds", value: JSON.stringify(e.kinds) }).catch(function (x) { errs.push((e.name || e.ip) + ": " + x.message); });
+    });
+  });
+  p = p.then(function () { return listWrite("", "zmanim_peers", ips); });
   DE.forEach(function (e) {
     if (e.name === e.orig) return;
     p = p.then(function () {
@@ -2002,7 +2239,7 @@ function dsave() {
   });
   p.then(function () {
     if (errs.length) $("dmsg").textContent = "Saved the list, but couldn't rename " + errs.join("; ");
-    else location.reload();
+    else again();
   }).catch(function (x) { $("dmsg").textContent = "Failed: " + x.message; });
 }
 
@@ -2011,8 +2248,11 @@ var BUSY0 = false;
 document.getElementById("app").outerHTML =
 '<main>' +
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
+  '<p class="now" id="now">&nbsp;</p>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
-  '<section aria-label="Devices"><div id="cards" class="cards"></div></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
+  '<section aria-label="Devices"><div id="cards"></div></section>' +
+  '<dialog class="smsd" id="smsd"><div id="smsd-in"></div><div class="row">' + (window.WEB && window.WEB_GO ? '<button class="primary" onclick="WEB_GO(\'sms\')">Change in SMS options</button>' : "") + '<button onclick="$(\'smsd\').close()">Close</button></div></dialog>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
     '<div class="sheet-bg" onclick="pick(DEVS.indexOf(SEL))"></div>' +
     '<div class="sheet-in" id="sheet-in">' +
@@ -2020,7 +2260,7 @@ document.getElementById("app").outerHTML =
       '<button class="det-close" id="det-close" onclick="pick(DEVS.indexOf(SEL))" aria-label="Close">&times;</button></div>' +
     '<div class="tabs" role="tablist">' +
       '<button role="tab" id="tb-sch" onclick="tab(\'sch\')">Schedules</button><button role="tab" id="tb-up" onclick="tab(\'up\')">Coming up</button>' +
-      '<button role="tab" id="tb-hist" onclick="tab(\'hist\')">History</button><button role="tab" id="tb-tmp" onclick="tab(\'tmp\')" hidden>Temperature</button></div>' +
+      '<button role="tab" id="tb-hist" onclick="tab(\'hist\')">History</button><button role="tab" id="tb-tmp" onclick="tab(\'tmp\')" hidden>Temperature</button><button role="tab" id="tb-oc" onclick="tab(\'oc\')" hidden>Sensor</button></div>' +
     '<div class="tabp" id="t-sch" role="tabpanel"><div class="ph"><p class="hint">Tap a schedule to change it. The switch turns it on or off.</p><button class="ph-btn" id="cpall" onclick="cpopen(\'all\')">Copy all to…</button></div>' +
       '<ul id="sl" class="schs"></ul>' +
       '<div class="cpbox" id="cpbox" hidden><span id="cplabel"></span><select id="cpto" aria-label="Copy to"></select>' +
@@ -2040,17 +2280,22 @@ document.getElementById("app").outerHTML =
         '<div id="ifm" class="ifm" hidden><h5>Input, from this schedule until the next</h5>' +
           '<label>A press<select id="iac" onchange="ishow()"><option value="0">Does nothing</option><option value="1">Switches the output</option></select></label>' +
           '<div id="ifirst"><label>First press<span class="pair"><select id="ia1"><option value="on">Turn on</option><option value="off">Turn off</option></select>' +
-            '<select id="im1" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option></select>' +
+            '<select id="im1" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty</option></select>' +
             '<input type="number" id="in1" min="1" max="720" value="20" aria-label="Minutes"></span></label>' +
-          '<div id="isec"><label>Second press, while the first is timing<span class="pair"><select id="is2" onchange="ishow()"><option value="0">Does nothing</option><option value="on">Turn on</option><option value="off">Turn off</option></select>' +
-            '<span id="im2l"><select id="im2" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option></select></span>' +
+          '<div id="isec"><label>Second press, before the first has ended<span class="pair"><select id="is2" onchange="ishow()"><option value="0">Does nothing</option><option value="on">Turn on</option><option value="off">Turn off</option></select>' +
+            '<span id="im2l"><select id="im2" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty</option></select></span>' +
             '<input type="number" id="in2" min="1" max="720" value="20" aria-label="Minutes"></span></label>' +
-            '<p class="hint">When the minutes run out it switches back to how it was before the first press. After that the next press is a first press again.</p></div></div>' +
-        '</div>' +
+            '<p class="hint">When it ends it switches back to how it was before the first press. After that the next press is a first press again.</p></div></div>' +
+        '<p class="hint" id="ioc" hidden></p></div>' +
         '<div class="row"><button class="primary" onclick="ssave()">Save schedule</button><button onclick="sclose()">Cancel</button>' +
           '<span class="row-end" id="sedact" hidden><button onclick="scopy()">Copy to…</button><button class="danger" onclick="sdelEd()">Delete</button></span></div>' +
       '</div>' +
       '<p class="note" id="smsg" aria-live="polite"></p></div>' +
+    '<div class="tabp" id="t-oc" role="tabpanel" hidden><p class="oc-big" id="oc-now" aria-live="polite"></p><p id="oc-room"></p>' +
+      '<div class="form"><label>Room empty for this many minutes, then the lights go off<input type="number" id="oc1" min="1" max="240"></label>' +
+      '<label>If the sensor doesn\'t answer, lights go off after this many minutes<input type="number" id="oc2" min="5" max="720"></label>' +
+      '<div class="row"><button class="primary" onclick="ocSave()">Save</button></div><p class="note" id="ocmsg" aria-live="polite"></p></div>' +
+      '<p class="hint">The sensor has power all the time, also when no light is using it. Before candle lighting its power is cut, until Motzei. It never turns a light on.</p></div>' +
     '<div class="tabp" id="t-up" role="tabpanel" hidden><ul id="up" class="evs"></ul></div>' +
     '<div class="tabp" id="t-hist" role="tabpanel" hidden><div class="ph"><p class="hint">Last switching on this output.</p><button class="ph-btn" onclick="hclear()">Clear</button></div><ul id="hist" class="evs"></ul></div>' +
     '<div class="tabp" id="t-tmp" role="tabpanel" hidden>' +
@@ -2068,7 +2313,7 @@ document.getElementById("app").outerHTML =
   '<section id="setv" class="setv" hidden aria-label="Settings">' +
   '<div class="topbar"><a class="tb-btn tb-back" href="#">&larr; Back</a><span class="tb-title">Settings</span></div>' +
   '<details class="manage fold" id="zset"><summary>Zmanim settings <span class="sum-note" id="zsum"></span></summary>' +
-    '<p class="hint">For all devices, in every group on this site. What each device does at candle lighting and Motzei Shabbos / YT is set in its own Schedules.</p>' +
+    '<p class="hint">For all devices on this site. What each device does at candle lighting and Motzei Shabbos / YT is set in its own Schedules.</p>' +
     '<label>Location<select id="zl" onchange="zchanged()"></select></label><p class="note" id="zlmsg"></p>' +
     '<label>Candle lighting, minutes before sunset<input type="number" id="zc" min="0" max="60" oninput="zchanged()"></label>' +
     '<label>Motzei Shabbos / YT<select id="zhm" onchange="zchanged()"><option value="0">Geonim (8.5&deg;)</option><option value="2">Rabbeinu Tam (72)</option></select></label>' +
@@ -2106,9 +2351,10 @@ document.getElementById("app").outerHTML =
     '<div class="wk-bar"><button onclick="wk(-7)">&minus; week</button><input type="date" id="zwd" onchange="wk(0)" aria-label="Date in the week"><button onclick="wk(7)">+ week</button><button onclick="wkToday()">This week</button></div>' +
     '<div id="zwk" aria-live="polite"></div>' +
   '</details>' +
-  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();GE=null;glist();}"><summary>Manage devices</summary>' +
-    '<p class="hint">The devices shown on this page. Names are saved on each device; a device with several outputs (Pro 4PM) also lists its outputs to name.</p>' +
+  '<details class="manage" id="manage" ontoggle="if(this.open){DE=null;dlist();kAll();GE=null;glist();}"><summary>Manage devices</summary>' +
+    '<p class="hint">The devices shown on this page. Names are saved on each device; a device with several outputs (Pro 4PM) also lists its outputs to name. For each one, choose what it is and which room it is in. An occupancy sensor works for the outputs in its room.</p>' +
     '<ul id="dvl" class="dvl"></ul>' +
+    '<div id="rvb" class="rvb" hidden><h4>Names of the rooms</h4><p class="hint">Change a name here, and it changes for everything in that room.</p><ul id="rvl" class="dvl"></ul></div>' +
     '<div class="row"><button onclick="dadd()">Add device</button><button id="dfbtn" onclick="dfind()">Find devices</button><button class="primary" onclick="dsave()">Save devices</button></div>' +
     '<div id="dfind" class="dfind" aria-live="polite"></div>' +
     '<p class="note" id="dmsg" aria-live="polite"></p>' +
@@ -2153,10 +2399,10 @@ document.getElementById("app").outerHTML =
       '</div>' +
     '</div>' +
 
-    '<div class="grps"><h4>Groups on this site</h4>' +
-      '<p class="hint">For a bigger site: several main devices, each showing its own group of devices. Switch between groups at the top of the page. Zmanim settings are saved on every group.</p>' +
+    '<div class="grps"><h4>Main devices</h4>' +
+      '<p class="hint">For a bigger site: several main devices, each showing its own list of devices. Switch between them at the top of the page. Zmanim settings are saved on all of them.</p>' +
       '<ul id="gvl" class="dvl"></ul>' +
-      '<div class="row"><button onclick="gadd()">Add group</button><button class="primary" id="gsave" onclick="gsave()">Save groups</button></div>' +
+      '<div class="row"><button onclick="gadd()">Add main device</button><button class="primary" id="gsave" onclick="gsave()">Save main devices</button></div>' +
       '<p class="note" id="gmsg" aria-live="polite"></p></div>' +
     '</details>' +
   '</section>' +
@@ -2195,7 +2441,7 @@ rpcLocal("Shelly.GetDeviceInfo").then(function (i) { DEVS[0].dname = i.name || "
   .then(function () { return listRead("", "zmanim_peers").catch(function () { return window.PEERS || []; }); })
   .then(function (ips) { var p = loadPeers(ips); if (!$("manage").open) { DE = null; dlist(); } return p; })
   .then(function () { if (!$("manage").open) { DE = null; dlist(); } })
-  .then(function () { BUSY0 = false; }, function () { BUSY0 = false; });
+  .then(ocSync).then(function () { BUSY0 = false; kAsk(); }, function () { BUSY0 = false; });
 // keep status current: one device at a time, every 15 s
 // a device that didn't answer is tried again after 2 minutes, not every 15 s, so it doesn't hold up the others
 var BUSY = false;
