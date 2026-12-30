@@ -140,8 +140,11 @@ function why(h) { let w = h[2]; if (w === 1) return "boot restore"; return w ? w
 
 let selfT = {};   // per relay: time of the script's own last switch command (so the status handler doesn't log it twice)
 function setOut(c, on, reason) {
+  if (SN[c] && on !== sensOk()) return;      // an occupancy sensor's power: only Shabbos and Yom Tov decide
   selfT[c] = now();
-  call("Switch.Set", { id: c, on: on });
+  let sp = { id: c, on: on };
+  if (SN[c] && on) { sp.toggle_after = sensT(); RN[c] = now(); }   // goes off by itself if this script stops
+  call("Switch.Set", sp);
   print("Switch " + c + " -> " + (on ? "ON" : "OFF") + "  " + reason);
   logHist(c, on, reason);
 }
@@ -167,6 +170,7 @@ Shelly.addStatusHandler(function (e) {
   let c = num(e.component.slice(7));
   if (!has(CH, c)) return;
   let t = now();
+  if (SN[c]) { if (e.delta.output) PW[c] = LO[c] = t; sens(c); return; }
   if (!t || t - (selfT[c] || 0) < 5) return;
   pressEnd(c);                                // a schedule, the app etc. switched it: a running press timer no longer applies
   let on = e.delta.output, src = e.delta.source || "";
@@ -191,27 +195,135 @@ Shelly.addStatusHandler(function (e) {
 //   (time schedules: a second call in the schedule; zman schedules: this script)
 //   "" = press does nothing, or "a1,m1,s2,a2,m2": first press a1 on/off for m1 minutes (0 = until the next schedule);
 //   second press while that timer runs: s2 = 0 nothing, 1 = a2 for m2 minutes
-let PT = {};   // per relay: running press timer {h, base: state before the first press, r: rule}
+//   v9.1: m = 9999 is "until room empty" (see the occupancy sensor below). The page may add a 6th part, the time of
+//   the schedule, so that two schedules with the same rule can be told apart
+let PT = {};   // per relay: running press timer {h, base: state before the first press, r: rule}, or oc: waiting for an empty room
 function pressRule(s) {
   if (!s) return null;
   let p = [], c = 0;
   for (let i = 0; i < 5; i++) { let q = s.indexOf(",", c); if (q < 0) q = s.length; p.push(num(s.slice(c, q))); c = q + 1; }
   return p;
 }
-function pressEnd(c) { if (PT[c]) Timer.clear(PT[c].h); PT[c] = null; }
-function pressAct(c, on, mins, base, rs, why) {
-  pressEnd(c);
-  setOut(c, on, why + (mins ? " (" + mins + " min)" : ""));
-  if (!mins) return;                          // until the next schedule
-  PT[c] = { base: base, r: rs, h: Timer.set(mins * 60000, false, function () {
-    let p = PT[c]; PT[c] = null;
-    if (!p) return;
-    call("KVS.Get", { key: kk("zmanim_ia", c) }, function (r, e) {
-      if (((e === 0 && r && r.value) || "") !== p.r) return;   // a schedule has run since: leave it
-      setOut(c, p.base, "Input timer ended");
-    });
-  }) };
+function ocKeep(c, v) { call("KVS.Set", { key: kk("zmanim_iw", c), value: v }); }   // a press that waits for an empty room outlives a power cut
+function pressEnd(c) { if (PT[c]) { if (PT[c].r === "t") TX[c] = "x"; if (PT[c].oc) ocKeep(c, ""); else Timer.clear(PT[c].h); } PT[c] = null; }
+function pressBack(c, why) {                  // the press is over: back to how it was before the first press
+  let p = PT[c]; PT[c] = null;
+  if (!p) return;
+  if (p.r === "t") TX[c] = why;
+  if (p.oc) ocKeep(c, "");
+  call("KVS.Get", { key: kk("zmanim_ia", c) }, function (r, e) {
+    if (p.r !== "t" && ((e === 0 && r && r.value) || "") !== p.r) return;   // a schedule has run since: leave it
+    setOut(c, p.base, why);
+  });
 }
+function pressAct(c, on, mins, base, rs, why) {
+  let oc = mins === 9999;
+  if (oc && holyNow) { print("Input " + c + ": the sensor is off on Shabbos/Yom Tov"); return; }
+  pressEnd(c);
+  setOut(c, on, why + (oc ? " (until room empty)" : mins ? " (" + mins + " min)" : ""));
+  if (!mins) return;                          // until the next schedule
+  if (!oc) { PT[c] = { base: base, r: rs, h: Timer.set(mins * 60000, false, function () { pressBack(c, "Input timer ended"); }) }; return; }
+  ocKeep(c, (base ? "1" : "0") + rs);
+  ocStart(c, base, rs);
+}
+function ocStart(c, base, rs) {
+  let t = now(), p = PT[c] = { base: base, r: rs, oc: true, st: t, ok: t, em: 10, mx: 120, u: "" };
+  call("KVS.Get", { key: kk("zmanim_io", c) }, function (r, e) {
+    if (e !== 0 || !r || !r.value) return;    // no sensor (any more): the longest time decides
+    try { let a = JSON.parse(r.value); p.em = a[3]; p.mx = a[4]; p.u = "http://" + a[0] + "/script/" + a[1] + "/occ?" + a[2]; } catch (x) { }
+  });
+}
+
+// --- occupancy sensor (v9.1). Its own Shelly: the output powers the sensor, the input reads it. An output is a sensor
+// when KVS "zmanim_kinds" says so: {"0":"sensor"}. Powered all the time, but not on Shabbos and Yom Tov, and not while the
+// times aren't known. It never switches a light on. The lights ask it, every 30 s, while a press waits for an empty room:
+// KVS "zmanim_io" (per relay of a light): [address, script id, output, minutes empty, longest minutes without an answer]
+// v9.2: the same by text message. The website asks with Script.Eval, the script waits for the empty room as after a press (rule "t")
+let TX = {};   // per relay: how the last one ended: the reason, or "x" = a press or a schedule took over
+function txOcc(c, on, base, why) {
+  if (!chOk(c) || SN[c] || holyNow) return 0;
+  pressEnd(c); TX[c] = ""; selfT[c] = now(); logHist(c, on, why);
+  ocKeep(c, (base ? "1" : "0") + "t"); ocStart(c, base, "t");
+  return 1;
+}
+function txSt(c) { let p = PT[c]; return p && p.r === "t" ? "w" : TX[c] || ""; }        // "w" = still waiting
+function txBase(c, b) {                       // a schedule would have switched it meanwhile: how it goes back
+  let p = PT[c];
+  if (!p || p.r !== "t" || p.base === b) return 0;
+  p.base = b; ocKeep(c, (b ? "1" : "0") + "t");
+  return 1;
+}
+let SN = {};   // per relay: true = a sensor
+let PW = {};   // when its power came on; it isn't listened to for a minute
+let RN = {};   // when its power was last renewed (toggle_after)
+let LO = {};   // when somebody was last seen
+function loadSens() {
+  call("KVS.Get", { key: "zmanim_kinds" }, function (r, e) {
+    let k = {};
+    if (e === 0 && r && r.value) { try { k = JSON.parse(r.value); } catch (x) { } }
+    for (let i = 0; i < CH.length; i++) { SN[CH[i]] = k["" + CH[i]] === "sensor"; if (SN[CH[i]]) pressEnd(CH[i]); }
+    occTick();
+  });
+}
+function loadWait(c) {                        // after a restart: was a press waiting for an empty room?
+  call("KVS.Get", { key: kk("zmanim_iw", c) }, function (r, e) {
+    let v = (e === 0 && r && r.value) || "", st = Shelly.getComponentStatus("switch:" + c);
+    if (v && !PT[c] && !SN[c] && st && st.output) ocStart(c, v.charAt(0) === "1", v.slice(1));
+  });
+}
+function sensOk() {                           // may it have power? Only when the next candle lighting or Motzei is known
+  let t = now(), f = false, h = false;
+  if (!t || first || holyNow) return false;
+  for (let i = 0; i < events.length; i++) if (events[i].kind) { if (due(events[i]) <= t) h = events[i].kind === 1; else f = true; }
+  return f && !h;
+}
+function sensT() {                            // seconds of power at a time: 10 minutes, or until candle lighting
+  let t = now(), m = 600;
+  for (let i = 0; i < events.length; i++) { let d = due(events[i]) - t + 1; if (events[i].kind === 1 && d > 0 && d < m) m = d; }
+  return m;
+}
+function sens(c) {
+  let on = sensOk(), st = Shelly.getComponentStatus("switch:" + c);
+  if (!st) return;
+  if (!!st.output === on) {
+    if (on && now() - (RN[c] || 0) >= 240) { RN[c] = now(); call("Switch.Set", { id: c, on: true, toggle_after: sensT() }); }
+    return;
+  }
+  setOut(c, on, on ? "Sensor on" : holyNow ? "Sensor off, Shabbos / Yom Tov" : "Sensor off, times not known");
+}
+function occ(c) {                             // seconds since somebody was seen: 0 = somebody is there, -1 = can't tell
+  let t = now(), s = Shelly.getComponentStatus("switch:" + c), i = Shelly.getComponentStatus("input:" + c);
+  if (!SN[c] || !s || !s.output || !i || !sensOk() || t - (PW[c] || 0) < 60) return -1;
+  if (i.state === true || !LO[c]) LO[c] = t;
+  return i.state === true ? 0 : i.state === false ? t - LO[c] : -1;
+}
+function occTick() {
+  let t = now();
+  for (let i = 0; i < CH.length; i++) {
+    let c = CH[i], p = PT[c];
+    if (SN[c]) sens(c);
+    else if (t && p && p.oc) {
+      if (!p.ok) p.st = p.ok = t;             // the clock wasn't set yet when it began
+      if (holyNow) pressBack(c, "Shabbos / Yom Tov");
+      else if (t - p.ok >= p.mx * 60) pressBack(c, "Sensor doesn't answer");
+      else if (p.u) occAsk(c, p);
+    }
+  }
+}
+function occAsk(c, p) {
+  call("HTTP.GET", { url: p.u, timeout: 5 }, function (r, e) {
+    if (PT[c] !== p || e !== 0 || !r || r.code !== 200 || !r.body) return;
+    let s = toInt(r.body), t = now();
+    if (s === null || s < 0) return;
+    p.ok = t;
+    if (t - p.st < s) s = t - p.st;           // empty before the press doesn't count
+    if (s >= p.em * 60) pressBack(c, "Room empty");
+  });
+}
+HTTPServer.registerEndpoint("occ", function (req, res) {
+  let c = toInt(req.query || "0");
+  res.code = 200; res.body = "" + (chOk(c) ? occ(c) : -1); res.send();
+});
 function onPress(c) {
   let st = Shelly.getComponentStatus("switch:" + c), cur = !!(st && st.output);
   if (!now()) { pressEnd(c); setOut(c, !cur, "Input (clock not set)"); return; }   // time unknown: just toggle
@@ -225,19 +337,20 @@ function onPress(c) {
       if (t && t.r === rs) {                  // second press while the first press's timer runs
         if (p[2]) pressAct(c, p[3] === 1, p[4], t.base, rs, "Input, 2nd press");
         else print("Input " + c + ": 2nd press does nothing");
-      } else pressAct(c, p[0] === 1, p[1], cur, rs, "Input");
+      } else pressAct(c, p[0] === 1, p[1], t && t.r === "t" ? t.base : cur, rs, "Input");
     });
   });
 }
 Shelly.addEventHandler(function (e) {        // button-type input
   if (!e || !e.component || e.component.indexOf("input:") !== 0 || !e.info || e.info.event !== "single_push") return;
   let c = num(e.component.slice(6));
-  if (has(CH, c)) onPress(c);
+  if (has(CH, c) && !SN[c]) onPress(c);
 });
 Shelly.addStatusHandler(function (e) {       // switch-type input: every flick counts as a press
   if (!e || !e.component || e.component.indexOf("input:") !== 0 || !e.delta || (e.delta.state !== true && e.delta.state !== false)) return;
   let c = num(e.component.slice(6));
-  if (has(CH, c)) onPress(c);
+  if (SN[c]) LO[c] = now();                   // somebody came, or the last one left
+  else if (has(CH, c)) onPress(c);
 });
 function zmIa(c, ia) {                        // a zman schedule ran: its press rule applies from now
   pressEnd(c);
@@ -261,7 +374,7 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 90;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah"
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 92;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah", v9.1: occupancy sensor (sn: seconds empty, power allowed, holy; wt: a press waits for an empty room), v9.2: "until room empty" by text (txOcc), a sensor's power runs out by itself
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);
@@ -271,6 +384,8 @@ function apiData(c) {
     if (events[i].t > n) d.next.push([fmtShort(events[i].t), events[i].on, events[i].why, events[i].t, events[i].kind || 0, events[i].sp, events[i].yt ? 1 : 0]);
     else if (events[i].kind) { d.holy = events[i].kind === 1; d.yt = !!events[i].yt; }
   }
+  if (SN[c]) d.sn = [occ(c), sensOk() ? 1 : 0, holyNow ? 1 : 0];
+  if (PT[c] && PT[c].oc) d.wt = 1;
   let hs = HS[c] || [];
   for (let i = hs.length - 1; i >= 0; i--)
     d.hist.push([fmtShort(hs[i][0]), hs[i][1] === 1, why(hs[i]), hs[i][0]]);   // raw time: the page shows it in local time
@@ -340,6 +455,7 @@ function webCmd(q) {
   if (qv(q, "set") === "1") msg = setCfg(q);
   else if (q.indexOf("cmd=on") >= 0) setOut(c, true, "Manual (web page)");
   else if (q.indexOf("cmd=off") >= 0) setOut(c, false, "Manual (web page)");
+  else if (q.indexOf("cmd=sens") >= 0) loadSens();
   else if (q.indexOf("cmd=refresh") >= 0) schedRefresh(100);
   else if (q.indexOf("cmd=clear") >= 0) { HS[c] = []; call("KVS.Set", { key: kk("zmanim_hist", c), value: "[]" }); }
   let d = apiData(c);
@@ -467,6 +583,7 @@ function initRestore() {
   if (lastHoly) holyAction(lastHoly);
   else resumeSchedules();
   lastT = n;
+  occTick();
 }
 
 let rTimer = null;
@@ -612,19 +729,20 @@ function due(e) { return e.ty === 1 ? e.t - 2 : (e.ty === 2 ? e.t + 1 : e.t); }
 let ET = null;                                  // one-shot timer for the next event
 function tick() {
   let t = now();
-  if (!t || first) return;
+  if (!t || first) { occTick(); return; }
   if (ET !== null) { Timer.clear(ET); ET = null; }
   for (let i = 0; i < events.length; i++) {
     if (due(events[i]) > lastT && due(events[i]) <= t) { if (events[i].on !== null) { setOut(events[i].ch, events[i].on, events[i].why); zmIa(events[i].ch, events[i].ia); } if (events[i].sp !== undefined) setSp(events[i].ch, events[i].sp, events[i].why); holyAction(events[i]); }
   }
   lastT = t;
+  occTick();
   let nx = 0;                                   // the next event within 35 s: a timer for its exact second
   for (let i = 0; i < events.length; i++) { let d = due(events[i]); if (d > t && (!nx || d < nx)) nx = d; }
   if (nx && nx - t <= 35) {
     ET = Timer.set((nx - t) * 1000 + 50, false, function () { ET = null; tick(); });
     if (ET === null) {                          // no timer free: candle lighting goes now (early, allowed),
       for (let i = 0; i < events.length; i++)   // Motzei waits for the next check (late, allowed)
-        if (events[i].ty === 1 && due(events[i]) > lastT && due(events[i]) <= nx) { lastT = nx; tick2(t, nx); break; }
+        if (events[i].ty === 1 && due(events[i]) > lastT && due(events[i]) <= nx) { lastT = nx; tick2(t, nx); occTick(); break; }
     }
   }
 }
@@ -635,6 +753,8 @@ function tick2(t, upto) {                       // run everything due up to 'upt
   }
 }
 
+loadSens();
+for (let i = 0; i < CH.length; i++) loadWait(CH[i]);
 call("KVS.Get", { key: "zmanim_cfg" }, function (r, e) {
   if (e === 0 && r && r.value) {
     try { applyCfg(JSON.parse(r.value)); print("Settings loaded: " + r.value); } catch (x) { }
