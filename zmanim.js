@@ -2124,6 +2124,12 @@ function kOpen() { location.hash = "#settings"; $("manage").open = true; setTime
 
 // ---- find devices: scan this network for Shellys running the zmanim script
 var FIND = null;                                 // { run, list: [{ip, mac, name, model, zm}] }
+function outName(x) {                            // no name of its own: a Shelly with one output goes by the name of that output
+  if (x.name) return Promise.resolve(x);
+  var b = "http://" + x.ip, n = "";
+  return rpcAt(b, "Switch.GetConfig", { id: 0 }).then(function (c) { n = (c && c.name) || ""; return n && rpcAt(b, "Switch.GetConfig", { id: 1 }).then(function () { n = ""; }, function () {}); })
+    .catch(function () {}).then(function () { if (n) { x.name = n; x.out = true; } return x; });
+}
 function dfind() {
   if (FIND && FIND.run) { FIND.run = false; return; }   // second press stops the scan
   if (DE === null) dlist();
@@ -2134,7 +2140,7 @@ function dfind() {
   FIND = { run: true, list: [], done: 0, total: 0 };
   $("dfbtn").textContent = "Stop search"; frender("Finding this device's network");
   webNear().then(function (l) {                   // on the website: those with their own connection are known already, also in another network
-    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return myIps();
+    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return Promise.all(l.map(outName)); }).then(function () { return myIps();
   }).then(function (me) {
     if (!me.length) throw new Error("couldn't find this device's own IP address");
     var next = 0, list = myNet(me.concat(DE.map(function (e) { return e.ip; }).filter(function (x) { return /^\d+\.\d+\.\d+\.\d+$/.test(x || ""); })))          // also around the devices in the list
@@ -2159,7 +2165,7 @@ function dfind() {
               return ask(ip, "Script.Eval", { id: x.id, code: "typeof webCmd" }).then(function (t) { if (t && t.result === "function") dev.zm = true; }).catch(function () {});
             });
           }, Promise.resolve());
-        }).catch(function () {}).then(function () { FIND.list.push(dev); });
+        }).catch(function () {}).then(function () { return outName(dev); }).then(function () { FIND.list.push(dev); });
       }).catch(function () {});
     }
     function worker() {
@@ -2189,7 +2195,7 @@ function frender(msg) {
 function dfadd(i) {
   var x = FIND.list[i]; if (!x || x.added) return;
   x.added = true;
-  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.name, self: false, fresh: true, chs: [] });
+  DE.push({ ip: x.ip, oip: x.ip, mac: x.mac, name: x.name, orig: x.out ? "" : x.name, self: false, fresh: true, chs: [] });          // x.out: saved on the Shelly as its own name
   dlist(); frender(); $("dmsg").textContent = "Added " + (x.name || x.ip) + ". Choose what each output is and its room, then press Save devices.";
   kAll();
 }
