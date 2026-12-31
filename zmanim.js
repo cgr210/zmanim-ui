@@ -276,21 +276,32 @@ function connect(d) {
     });
 }
 // scan this network (x.x.x.1-254) for a device's MAC, 4 at a time, nearest to its old address first
-function myIp() {
-  return rpcLocal("Wifi.GetStatus").then(function (s) { if (s && s.sta_ip) return s.sta_ip; throw 0; })
-    .catch(function () { return rpcLocal("Eth.GetStatus").then(function (s) { if (s && s.ip) return s.ip; throw 0; }); })
-    .catch(function () { return /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.hostname : null; });
+function myIps() {                                // this device's own addresses, Wi-Fi and cable; not "0.0.0.0" of the one that isn't used
+  var l = [], add = function (x) { if (/^\d+\.\d+\.\d+\.\d+$/.test(x || "") && !/^(0|127|169\.254)\./.test(x) && l.indexOf(x) < 0) l.push(x); };
+  return rpcLocal("Wifi.GetStatus").then(function (s) { add(s && s.sta_ip); }).catch(function () {})
+    .then(function () { return rpcLocal("Eth.GetStatus"); }).then(function (s) { add(s && s.ip); }).catch(function () {})
+    .then(function () { if (!l.length) add(location.hostname); return l; });
 }
+function myIp() { return myIps().then(function (l) { return l[0] || null; }); }
+function myNet(l) {                              // every address in the networks of these addresses
+  var o = [];
+  l.map(function (x) { return x.slice(0, x.lastIndexOf(".") + 1); }).filter(function (x, i, a) { return a.indexOf(x) === i; })
+    .forEach(function (pre) { for (var n = 1; n < 255; n++) if (l.indexOf(pre + n) < 0) o.push(pre + n); });
+  return o;
+}
+function webNear() { return window.WEB ? rpcLocal("Host.Devices").then(function (r) { return r.devices || []; }).catch(function () { return []; }) : Promise.resolve([]); }
 function scan(d) {
-  return myIp().then(function (me) {
-    if (!me) return null;
-    var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], old = +String(d.ip).split(".")[3] || mine, list = [];
-    for (var n = 1; n < 255; n++) if (n !== mine) list.push(n);
-    list.sort(function (a, b) { return Math.abs(a - old) - Math.abs(b - old); });
+  return webNear().then(function (l) { var x = l.filter(function (y) { return y.mac === d.mac; })[0]; return x ? x.ip : scanLan(d); });
+}
+function scanLan(d) {
+  return myIps().then(function (me) {
+    if (!me.length) return null;
+    var end = function (x) { return +x.split(".")[3]; }, old = end(String(d.ip)) || end(me[0]), list = myNet(me);
+    list.sort(function (a, b) { return Math.abs(end(a) - old) - Math.abs(end(b) - old); });
     var next = 0, done = 0, found = null;
     function worker() {
       if (found || next >= list.length) return Promise.resolve();
-      var ip = pre + "." + list[next++];
+      var ip = list[next++];
       return rpcLocal("HTTP.Request", { method: "POST", url: "http://" + ip + "/rpc", timeout: 2,
           body: JSON.stringify({ id: 1, method: "Shelly.GetDeviceInfo" }) })
         .then(function (r) { var j = JSON.parse(r.body); if (j.result && String(j.result.mac).toLowerCase() === d.mac) found = ip; })
@@ -1991,8 +2002,8 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
-// ---- what each output is: lights, heating, air con, showers, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
-var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["shower", "Showers"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
+// ---- what each output is: lights, heating, air con, showers, pump, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["mikvah", "Mikvah heating"], ["ac", "Air con"], ["shower", "Showers"], ["pump", "Pump"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
 function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
   if (e.kl) return e.kl;
   var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
@@ -2052,6 +2063,7 @@ function kAll() {                                 // reads them all, then shows 
   L.filter(function (e) { return !e.outs && (e.self || e.oip); }).reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function () {}); }); }, Promise.resolve())
     .then(function () { if (DE === L) dlist(); });
 }
+function vNum(v) { var p = String(v || "").replace("v", "").split("."); return +p[0] * 100 + (+p[1] || 0); }
 function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 89 -> v8.9
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
@@ -2061,7 +2073,8 @@ function dlist() {
   });
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
-      (e.v ? '<span class="dv-v" title="Script version">' + e.v + "</span>" : "") +
+      (!e.v ? "" : window.WEB_UP && !e.fresh ? '<button title="Script version" onclick="WEB_UP(\'' + (e.self ? "" : esc(e.oip)) + '\')">' + e.v + (vNum(e.v) < vNum(window.WEB_NEW) ? ", update to v" + esc(window.WEB_NEW) : "") + "</button>" :      // the website, the owner's login: a new script can be loaded
+        '<span class="dv-v" title="Script version">' + e.v + "</span>") +
       (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? kSel(i, (e.outs || [{ sw: 0 }])[0].sw) + '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()"' + (e.fresh ? ' onchange="dip(' + i + ')"' : "") + ">" +
         (!(e.chs || []).length && e.outs ? kSel(i, e.outs[0].sw) : "") +
@@ -2120,10 +2133,12 @@ function dfind() {
   GROUPS.forEach(function (g) { known[g[1]] = 1; });          // other groups' main devices
   FIND = { run: true, list: [], done: 0, total: 0 };
   $("dfbtn").textContent = "Stop search"; frender("Finding this device's network");
-  myIp().then(function (me) {
-    if (!me) throw new Error("couldn't find this device's own IP address");
-    var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], list = [], next = 0;
-    for (var n = 1; n < 255; n++) if (n !== mine && !known[pre + "." + n]) list.push(pre + "." + n);
+  webNear().then(function (l) {                   // on the website: those with their own connection are known already, also in another network
+    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return myIps();
+  }).then(function (me) {
+    if (!me.length) throw new Error("couldn't find this device's own IP address");
+    var next = 0, list = myNet(me.concat(DE.map(function (e) { return e.ip; }).filter(function (x) { return /^\d+\.\d+\.\d+\.\d+$/.test(x || ""); })))          // also around the devices in the list
+      .filter(function (x) { return !known[x]; });
     FIND.total = list.length;
     function ask(ip, method, params) {             // RPC to another device, relayed through this Shelly
       return rpcLocal("HTTP.Request", { method: "POST", url: "http://" + ip + "/rpc", timeout: 2,
@@ -2168,7 +2183,7 @@ function frender(msg) {
     return '<li class="dv"><span class="df-name">' + esc(x.name || x.id || x.ip) + '<small>' + esc(x.ip + (x.model ? ", " + x.model : "")) + '</small></span><button onclick="dfadd(' + i + ')"' + (x.added ? " disabled" : "") + ">" + (x.added ? "Added" : "Add") + "</button></li>";
   }).join("") + "</ul>";
   else if (!F.run) h += '<p class="hint">No new devices with the zmanim script found.</p>';
-  if (other.length) h += '<p class="hint">Also found, without the zmanim script: ' + other.map(function (x) { return esc((x.name || x.id) + " (" + x.ip + ")"); }).join(", ") + ". Install the script on them to add them.</p>";
+  if (other.length) h += '<p class="hint">Also found, without the zmanim script: ' + other.map(function (x) { return esc((x.name || x.id) + " (" + x.ip + ")") + (window.WEB_UP && x.web ? ' <button onclick="WEB_UP(\'' + esc(x.ip) + '\')">Load the script</button>' : ""); }).join(", ") + (window.WEB_UP ? "" : ". Install the script on them to add them.") + "</p>";
   $("dfind").innerHTML = h;
 }
 function dfadd(i) {
@@ -2250,7 +2265,7 @@ document.getElementById("app").outerHTML =
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<p class="now" id="now">&nbsp;</p>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
-  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, showers, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, mikvah heating, air con, showers, a pump, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
   '<section aria-label="Devices"><div id="cards"></div></section>' +
   '<dialog class="smsd" id="smsd"><div id="smsd-in"></div><div class="row">' + (window.WEB && window.WEB_GO ? '<button class="primary" onclick="WEB_GO(\'sms\')">Change in SMS options</button>' : "") + '<button onclick="$(\'smsd\').close()">Close</button></div></dialog>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +

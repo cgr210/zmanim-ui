@@ -140,7 +140,7 @@ button.sch-main:hover { background: var(--bg); }
 .sch-go { position: absolute; right: 10px; top: 50%; width: 9px; height: 9px; border-right: 2px solid var(--off); border-bottom: 2px solid var(--off); transform: translateY(-50%) rotate(-45deg); }
 .tag { font-size: 13px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
 .sch-ctl { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin-top: 6px; }
-.sch-ctl button, .row button, .dv button {
+.sch-ctl button, .row button, .dv button, #dfind .hint button, .kask button {
   background: transparent; border: 1.5px solid var(--line); border-radius: 10px; padding: 7px 12px; cursor: pointer; font-size: 15px;
 }
 button.add { display: block; width: 100%; margin-top: 10px; padding: 12px; background: none; border: 1.5px dashed var(--off); border-radius: 12px; color: var(--text); font-weight: 700; cursor: pointer; }
