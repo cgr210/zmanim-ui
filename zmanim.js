@@ -78,7 +78,7 @@ function core(d, q) {
 // A device with several relays (Pro 4PM) gets one entry per relay: the first is the device itself, the others have
 // sub = that first entry and share its address and script. Settings, the device list and renaming use first entries only.
 var DEVS = [{ base: "", core: CORE, sw: SW, name: window.NM || "This device", sj: [], sk: [] }];
-var SEL = null, PEERS_DIRTY = false;
+var SEL = null, PEERS_DIRTY = false, LATE = [];
 
 // device list entry: "ip#mac#script#output" (script id and output remembered so the page needn't look for them each time)
 function parsePeer(s) {
@@ -311,29 +311,48 @@ function scanLan(d) {
     return Promise.all([worker(), worker(), worker(), worker()]).then(function () { return found; });
   });
 }
-function addPeer(entry) {
+function newPeer(entry) {
   var e = parsePeer(entry), d = { base: "http://" + e.ip, ip: e.ip, mac: e.mac, core0: e.core, sw0: e.sw, name: e.ip, sj: [], sk: [], err: "Connecting" };
-  DEVS.push(d); cards();
-  return connect(d).catch(function (err) {
-    if (!err.moved || !d.mac) throw err;
-    d.err = "Looking for this device on the network"; cards();
-    return scan(d).then(function (ip) {
-      if (!ip) throw new Error("Not found on this network");
-      d.ip = ip; d.base = "http://" + ip; PEERS_DIRTY = true;
-      return connect(d);
-    });
-  })
-    .then(function () { d.err = null; return refreshDev(d, true); })
-    .then(function () {                          // remembered script didn't answer (reinstalled?): look for it again
-      if (!d.err || !d.cached) return;
-      d.cached = false; d.core0 = undefined; d.err = "Connecting"; cards();
-      return connect(d).then(function () { d.err = null; return refreshDev(d, true); });
-    })
-    .catch(function (x) { d.err = x.message || "Not reachable"; d.dead = true; cards(); });
+  DEVS.push(d); return d;
 }
+function peerRead(d) {
+  d.err = null;
+  return refreshDev(d, true).then(function () {   // remembered script didn't answer (reinstalled?): look for it again
+    if (!d.err || !d.cached) return;
+    d.cached = false; d.core0 = undefined; d.err = "Connecting"; cards();
+    return connect(d).then(function () { d.err = null; return refreshDev(d, true); });
+  });
+}
+function peerDead(d, x) { d.err = x.message || "Not reachable"; d.dead = true; cards(); }
+function peerMoved(d, ip) { d.ip = ip; d.base = "http://" + ip; PEERS_DIRTY = true; return connect(d).then(function () { return peerRead(d); }); }
+function peerGo(d, late) {                        // one that isn't at its address goes to "late", so it doesn't hold up the others
+  return connect(d).then(function () { return peerRead(d); }).catch(function (err) {
+    if (!err.moved || !d.mac) return peerDead(d, err);
+    d.err = "Looking for this device on the network"; cards();
+    late.push(d);
+  });
+}
+function peersKeep() {
+  if (!PEERS_DIRTY) return Promise.resolve();
+  PEERS_DIRTY = false;
+  if (!$("manage").open) DE = null; else (DE || []).forEach(function (e) { var d = DEVS.filter(function (x) { return main(x) && x.base && x.mac && x.mac === e.mac; })[0]; if (d && e.ip === e.oip && !e.fresh) e.ip = e.oip = d.ip; });          // don't lose what is being typed there
+  return savePeers().catch(function () {});
+}
+function side(list, n, f) {                       // f for every one of the list, n at a time
+  var i = 0;
+  function go() { return i < list.length ? f(list[i++]).then(go) : Promise.resolve(); }
+  for (var w = [], k = 0; k < n; k++) w.push(go());
+  return Promise.all(w);
+}
+// on the website 4 at a time, as most Shellys have their own connection there; at the address itself one Shelly relays everything: 2
 function loadPeers(ips) {
-  return ips.reduce(function (p, ip) { return p.then(function () { return addPeer(ip); }); }, Promise.resolve())
-    .then(function () { if (PEERS_DIRTY) { PEERS_DIRTY = false; DE = null; return savePeers().catch(function () {}); } });
+  var late = [], ds = ips.map(newPeer); if (ds.length) cards();
+  return side(ds, window.WEB ? 4 : 2, function (d) { return peerGo(d, late); }).then(peersKeep).then(function () { return late; });
+}
+function latePeers(late) {                        // after everything else is on the page: the ones that didn't answer, one by one
+  return side(late, 1, function (d) {
+    return scan(d).then(function (ip) { if (!ip) throw new Error("Not found on this network"); return peerMoved(d, ip); }).catch(function (x) { peerDead(d, x); });
+  }).then(peersKeep);
 }
 
 // ------------------------------------------------------------------ data per device
@@ -2454,15 +2473,14 @@ if (!window.SIM && $("zdayf")) $("zdayf").parentNode.removeChild($("zdayf"));   
 zlocs(); loadLocs(); tokShow();
 BUSY0 = true;                                     // first load: no refresh rounds until it's done
 rpcLocal("Shelly.GetDeviceInfo").then(function (i) { DEVS[0].dname = i.name || ""; DEVS[0].name = i.name || i.id || DEVS[0].name; cards(); }).catch(function () {})
-  .then(function () { return refreshDev(DEVS[0], true); })
-  .then(function () {                             // groups on this site (none on most sites)
-    return myIp().then(function (ip) { MYIP = ip; }).then(function () { return listRead("", "zmanim_groups"); })
-      .then(function (g) { GROUPS = Array.isArray(g) ? g : []; }, function () { GROUPS = []; }).then(gshow);
+  .then(function () {                             // this device, and at the same time its lists: groups on this site (none on most sites) and devices
+    var g = myIp().then(function (ip) { MYIP = ip; }).then(function () { return listRead("", "zmanim_groups"); }).then(function (l) { return Array.isArray(l) ? l : []; }, function () { return []; });
+    var ps = listRead("", "zmanim_peers").catch(function () { return window.PEERS || []; }), me = refreshDev(DEVS[0], true);
+    return Promise.all([ps, me.then(function () { return g; }).then(function (l) { GROUPS = l; return gshow(); })]);
   })
-  .then(function () { return listRead("", "zmanim_peers").catch(function () { return window.PEERS || []; }); })
-  .then(function (ips) { var p = loadPeers(ips); if (!$("manage").open) { DE = null; dlist(); } return p; })
-  .then(function () { if (!$("manage").open) { DE = null; dlist(); } })
-  .then(ocSync).then(function () { BUSY0 = false; kAsk(); }, function () { BUSY0 = false; });
+  .then(function (r) { var p = loadPeers(r[0]); if (!$("manage").open) { DE = null; dlist(); } return p; })
+  .then(function (late) { LATE = late; if (!$("manage").open) { DE = null; dlist(); } })
+  .then(ocSync).then(function () { BUSY0 = false; kAsk(); if (LATE.length) return latePeers(LATE).then(function () { if (!$("manage").open) { DE = null; dlist(); } return ocSync(); }); }).catch(function () { BUSY0 = false; });
 // keep status current: one device at a time, every 15 s
 // a device that didn't answer is tried again after 2 minutes, not every 15 s, so it doesn't hold up the others
 var BUSY = false;
