@@ -281,7 +281,11 @@ function myIp() {
     .catch(function () { return rpcLocal("Eth.GetStatus").then(function (s) { if (s && s.ip) return s.ip; throw 0; }); })
     .catch(function () { return /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.hostname : null; });
 }
+function webNear() { return window.WEB ? rpcLocal("Host.Devices").then(function (r) { return r.devices || []; }).catch(function () { return []; }) : Promise.resolve([]); }
 function scan(d) {
+  return webNear().then(function (l) { var x = l.filter(function (y) { return y.mac === d.mac; })[0]; return x ? x.ip : scanLan(d); });
+}
+function scanLan(d) {
   return myIp().then(function (me) {
     if (!me) return null;
     var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], old = +String(d.ip).split(".")[3] || mine, list = [];
@@ -1992,7 +1996,7 @@ function osettings() {                            // from an output's window: it
 // ------------------------------------------------------------------ device list editor
 var DE = null;
 // ---- what each output is: lights, heating, air con, showers, pump, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
-var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["shower", "Showers"], ["pump", "Pump"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["mikvah", "Mikvah heating"], ["ac", "Air con"], ["shower", "Showers"], ["pump", "Pump"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
 function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
   if (e.kl) return e.kl;
   var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
@@ -2122,7 +2126,9 @@ function dfind() {
   GROUPS.forEach(function (g) { known[g[1]] = 1; });          // other groups' main devices
   FIND = { run: true, list: [], done: 0, total: 0 };
   $("dfbtn").textContent = "Stop search"; frender("Finding this device's network");
-  myIp().then(function (me) {
+  webNear().then(function (l) {                   // on the website: those with their own connection are known already, also in another network
+    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return myIp();
+  }).then(function (me) {
     if (!me) throw new Error("couldn't find this device's own IP address");
     var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], list = [], next = 0;
     for (var n = 1; n < 255; n++) if (n !== mine && !known[pre + "." + n]) list.push(pre + "." + n);
@@ -2170,7 +2176,7 @@ function frender(msg) {
     return '<li class="dv"><span class="df-name">' + esc(x.name || x.id || x.ip) + '<small>' + esc(x.ip + (x.model ? ", " + x.model : "")) + '</small></span><button onclick="dfadd(' + i + ')"' + (x.added ? " disabled" : "") + ">" + (x.added ? "Added" : "Add") + "</button></li>";
   }).join("") + "</ul>";
   else if (!F.run) h += '<p class="hint">No new devices with the zmanim script found.</p>';
-  if (other.length) h += '<p class="hint">Also found, without the zmanim script: ' + other.map(function (x) { return esc((x.name || x.id) + " (" + x.ip + ")"); }).join(", ") + ". Install the script on them to add them.</p>";
+  if (other.length) h += '<p class="hint">Also found, without the zmanim script: ' + other.map(function (x) { return esc((x.name || x.id) + " (" + x.ip + ")") + (window.WEB_UP && x.web ? ' <button onclick="WEB_UP(\'' + esc(x.ip) + '\')">Load the script</button>' : ""); }).join(", ") + (window.WEB_UP ? "" : ". Install the script on them to add them.") + "</p>";
   $("dfind").innerHTML = h;
 }
 function dfadd(i) {
@@ -2252,7 +2258,7 @@ document.getElementById("app").outerHTML =
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<p class="now" id="now">&nbsp;</p>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
-  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, showers, a pump, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, mikvah heating, air con, showers, a pump, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
   '<section aria-label="Devices"><div id="cards"></div></section>' +
   '<dialog class="smsd" id="smsd"><div id="smsd-in"></div><div class="row">' + (window.WEB && window.WEB_GO ? '<button class="primary" onclick="WEB_GO(\'sms\')">Change in SMS options</button>' : "") + '<button onclick="$(\'smsd\').close()">Close</button></div></dialog>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
