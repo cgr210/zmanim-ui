@@ -276,25 +276,32 @@ function connect(d) {
     });
 }
 // scan this network (x.x.x.1-254) for a device's MAC, 4 at a time, nearest to its old address first
-function myIp() {
-  return rpcLocal("Wifi.GetStatus").then(function (s) { if (s && s.sta_ip) return s.sta_ip; throw 0; })
-    .catch(function () { return rpcLocal("Eth.GetStatus").then(function (s) { if (s && s.ip) return s.ip; throw 0; }); })
-    .catch(function () { return /^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.hostname : null; });
+function myIps() {                                // this device's own addresses, Wi-Fi and cable; not "0.0.0.0" of the one that isn't used
+  var l = [], add = function (x) { if (/^\d+\.\d+\.\d+\.\d+$/.test(x || "") && !/^(0|127|169\.254)\./.test(x) && l.indexOf(x) < 0) l.push(x); };
+  return rpcLocal("Wifi.GetStatus").then(function (s) { add(s && s.sta_ip); }).catch(function () {})
+    .then(function () { return rpcLocal("Eth.GetStatus"); }).then(function (s) { add(s && s.ip); }).catch(function () {})
+    .then(function () { if (!l.length) add(location.hostname); return l; });
+}
+function myIp() { return myIps().then(function (l) { return l[0] || null; }); }
+function myNet(l) {                              // every address in the networks of these addresses
+  var o = [];
+  l.map(function (x) { return x.slice(0, x.lastIndexOf(".") + 1); }).filter(function (x, i, a) { return a.indexOf(x) === i; })
+    .forEach(function (pre) { for (var n = 1; n < 255; n++) if (l.indexOf(pre + n) < 0) o.push(pre + n); });
+  return o;
 }
 function webNear() { return window.WEB ? rpcLocal("Host.Devices").then(function (r) { return r.devices || []; }).catch(function () { return []; }) : Promise.resolve([]); }
 function scan(d) {
   return webNear().then(function (l) { var x = l.filter(function (y) { return y.mac === d.mac; })[0]; return x ? x.ip : scanLan(d); });
 }
 function scanLan(d) {
-  return myIp().then(function (me) {
-    if (!me) return null;
-    var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], old = +String(d.ip).split(".")[3] || mine, list = [];
-    for (var n = 1; n < 255; n++) if (n !== mine) list.push(n);
-    list.sort(function (a, b) { return Math.abs(a - old) - Math.abs(b - old); });
+  return myIps().then(function (me) {
+    if (!me.length) return null;
+    var end = function (x) { return +x.split(".")[3]; }, old = end(String(d.ip)) || end(me[0]), list = myNet(me);
+    list.sort(function (a, b) { return Math.abs(end(a) - old) - Math.abs(end(b) - old); });
     var next = 0, done = 0, found = null;
     function worker() {
       if (found || next >= list.length) return Promise.resolve();
-      var ip = pre + "." + list[next++];
+      var ip = list[next++];
       return rpcLocal("HTTP.Request", { method: "POST", url: "http://" + ip + "/rpc", timeout: 2,
           body: JSON.stringify({ id: 1, method: "Shelly.GetDeviceInfo" }) })
         .then(function (r) { var j = JSON.parse(r.body); if (j.result && String(j.result.mac).toLowerCase() === d.mac) found = ip; })
@@ -2127,11 +2134,11 @@ function dfind() {
   FIND = { run: true, list: [], done: 0, total: 0 };
   $("dfbtn").textContent = "Stop search"; frender("Finding this device's network");
   webNear().then(function (l) {                   // on the website: those with their own connection are known already, also in another network
-    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return myIp();
+    l.forEach(function (x) { if (known[x.mac]) return; known[x.mac] = known[x.ip] = 1; FIND.list.push(x); }); return myIps();
   }).then(function (me) {
-    if (!me) throw new Error("couldn't find this device's own IP address");
-    var pre = me.split(".").slice(0, 3).join("."), mine = +me.split(".")[3], list = [], next = 0;
-    for (var n = 1; n < 255; n++) if (n !== mine && !known[pre + "." + n]) list.push(pre + "." + n);
+    if (!me.length) throw new Error("couldn't find this device's own IP address");
+    var next = 0, list = myNet(me.concat(DE.map(function (e) { return e.ip; }).filter(function (x) { return /^\d+\.\d+\.\d+\.\d+$/.test(x || ""); })))          // also around the devices in the list
+      .filter(function (x) { return !known[x]; });
     FIND.total = list.length;
     function ask(ip, method, params) {             // RPC to another device, relayed through this Shelly
       return rpcLocal("HTTP.Request", { method: "POST", url: "http://" + ip + "/rpc", timeout: 2,
