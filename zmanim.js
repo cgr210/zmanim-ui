@@ -1991,8 +1991,8 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
-// ---- what each output is: lights, heating, air con, showers, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
-var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["shower", "Showers"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
+// ---- what each output is: lights, heating, air con, showers, pump, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["shower", "Showers"], ["pump", "Pump"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
 function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
   if (e.kl) return e.kl;
   var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
@@ -2052,6 +2052,7 @@ function kAll() {                                 // reads them all, then shows 
   L.filter(function (e) { return !e.outs && (e.self || e.oip); }).reduce(function (p, e) { return p.then(function () { return kLoad(e).catch(function () {}); }); }, Promise.resolve())
     .then(function () { if (DE === L) dlist(); });
 }
+function vNum(v) { var p = String(v || "").replace("v", "").split("."); return +p[0] * 100 + (+p[1] || 0); }
 function verTxt(d) { var v = d.sum && d.sum.v; return v ? "v" + Math.floor(v / 10) + "." + v % 10 : ""; }   // 89 -> v8.9
 function dlist() {
   if (DE === null) DE = DEVS.filter(main).map(function (d) {
@@ -2061,7 +2062,8 @@ function dlist() {
   });
   $("dvl").innerHTML = DE.map(function (e, i) {
     return '<li class="dv"><input aria-label="Name" placeholder="Name" value="' + esc(e.name) + '" oninput="DE[' + i + '].name=this.value">' +
-      (e.v ? '<span class="dv-v" title="Script version">' + e.v + "</span>" : "") +
+      (!e.v ? "" : window.WEB_UP && !e.fresh ? '<button title="Script version" onclick="WEB_UP(\'' + (e.self ? "" : esc(e.oip)) + '\')">' + e.v + (vNum(e.v) < vNum(window.WEB_NEW) ? ", update to v" + esc(window.WEB_NEW) : "") + "</button>" :      // the website, the owner's login: a new script can be loaded
+        '<span class="dv-v" title="Script version">' + e.v + "</span>") +
       (e.self ? '<span class="dv-self">This device</span>' + (!(e.chs || []).length ? kSel(i, (e.outs || [{ sw: 0 }])[0].sw) + '<button onclick="oeditAt(' + i + ',-1)">Settings</button>' : "") :
         '<input aria-label="IP address" placeholder="IP address" inputmode="decimal" value="' + esc(e.ip) + '" oninput="DE[' + i + '].ip=this.value.trim()"' + (e.fresh ? ' onchange="dip(' + i + ')"' : "") + ">" +
         (!(e.chs || []).length && e.outs ? kSel(i, e.outs[0].sw) : "") +
@@ -2250,7 +2252,7 @@ document.getElementById("app").outerHTML =
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<p class="now" id="now">&nbsp;</p>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
-  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, showers, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, showers, a pump, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
   '<section aria-label="Devices"><div id="cards"></div></section>' +
   '<dialog class="smsd" id="smsd"><div id="smsd-in"></div><div class="row">' + (window.WEB && window.WEB_GO ? '<button class="primary" onclick="WEB_GO(\'sms\')">Change in SMS options</button>' : "") + '<button onclick="$(\'smsd\').close()">Close</button></div></dialog>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
