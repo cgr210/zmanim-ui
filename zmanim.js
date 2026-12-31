@@ -1991,8 +1991,8 @@ function osettings() {                            // from an output's window: it
 
 // ------------------------------------------------------------------ device list editor
 var DE = null;
-// ---- what each output is: lights, heating, air con or something else. Kept on its own device as zmanim_kinds {"0":"light"}
-var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
+// ---- what each output is: lights, heating, air con, showers, a sensor or something else. Kept on its own device as zmanim_kinds {"0":"light"}
+var KINDS = [["light", "Lights"], ["heat", "Heating"], ["ac", "Air con"], ["shower", "Showers"], ["sensor", "Occupancy sensor"], ["other", "Something else"]];
 function kLoad(e) {                               // fills e.outs [{sw, name}], e.kinds and e.th (outputs that a temperature controls)
   if (e.kl) return e.kl;
   var base = e.self ? "" : "http://" + (e.oip || e.ip), outs = [];
@@ -2250,7 +2250,7 @@ document.getElementById("app").outerHTML =
   '<div class="topbar" id="mainbar"><span class="tb-title" id="tbt">Zmanim Controller</span><a class="tb-btn" href="#settings">Settings</a></div>' +
   '<p class="now" id="now">&nbsp;</p>' +
   '<section class="hero" id="hero" aria-live="polite"><p class="hero-wait">Loading zmanim</p></section>' +
-  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
+  '<section class="kask" id="kask" hidden><p>Choose what each output is: lights, heating, air con, showers, an occupancy sensor or something else.</p><button class="primary" onclick="kOpen()">Choose</button></section>' +
   '<section aria-label="Devices"><div id="cards"></div></section>' +
   '<dialog class="smsd" id="smsd"><div id="smsd-in"></div><div class="row">' + (window.WEB && window.WEB_GO ? '<button class="primary" onclick="WEB_GO(\'sms\')">Change in SMS options</button>' : "") + '<button onclick="$(\'smsd\').close()">Close</button></div></dialog>' +
   '<section class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="det-name">' +
