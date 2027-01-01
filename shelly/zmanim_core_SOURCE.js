@@ -58,6 +58,7 @@ function pump() {
 }
 
 let events = [];
+let YD = [];        // Erev and Yom Tov days around now: [00:00, part, holiday] (v9.3)
 let lastT = 0;
 let offsetSec = 0;   // GMT/BST offset, read from the Shelly's own clock settings
 let made = 0;        // when the times file was generated (unix)
@@ -374,13 +375,13 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 92;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah", v9.1: occupancy sensor (sn: seconds empty, power allowed, holy; wt: a press waits for an empty room), v9.2: "until room empty" by text (txOcc), a sensor's power runs out by itself
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 93; d.yd = YD;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah", v9.1: occupancy sensor (sn: seconds empty, power allowed, holy; wt: a press waits for an empty room), v9.2: "until room empty" by text (txOcc), a sensor's power runs out by itself, v9.3: Yom Tov schedules (yd: the Erev and Yom Tov days around now)
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);
   }
   for (let i = 0; i < events.length; i++) {
-    if (events[i].ch !== undefined && events[i].ch !== c) continue;
+    if (events[i].wd !== undefined || (events[i].ch !== undefined && events[i].ch !== c)) continue;
     if (events[i].t > n) d.next.push([fmtShort(events[i].t), events[i].on, events[i].why, events[i].t, events[i].kind || 0, events[i].sp, events[i].yt ? 1 : 0]);
     else if (events[i].kind) { d.holy = events[i].kind === 1; d.yt = !!events[i].yt; }
   }
@@ -491,7 +492,8 @@ function saveSched() {
     if (JSON.stringify(a).length + 12 > KVS_MAX) break;
     let e = events[i];
     if (e.sp !== undefined) continue;          // set-points aren't cached (the thermo script keeps the last one)
-    a.push((e.t - base) * 64 + (e.on === null ? (e.yt ? 1 : 2) : e.ch) * 16 + (e.on === null ? (e.kind || 0) : (e.ty || 0)) * 4 + (e.on === null ? 2 : (e.on ? 1 : 0)));
+    if (e.wd !== undefined) a.push((e.t - base) * 64 + (e.wd ? 16 : 32) + 14);   // v9.3: Yom Tov days begin / end
+    else a.push((e.t - base) * 64 + (e.on === null ? (e.yt ? 1 : 2) : e.ch) * 16 + (e.on === null ? (e.kind || 0) : (e.ty || 0)) * 4 + (e.on === null ? 2 : (e.on ? 1 : 0)));
   }
   let str = JSON.stringify(a);
   if (str === savedSched) return;           // avoid needless flash writes
@@ -508,43 +510,48 @@ call("KVS.Get", { key: "zmanim_paused" }, function (r, e) {
   if (e === 0 && r && r.value) { try { paused = JSON.parse(r.value); } catch (x) { } }
 });
 function savePaused() { call("KVS.Set", { key: "zmanim_paused", value: JSON.stringify(paused) }); }
-// only schedules ticked "Skip on Yom Tov" on the web page (KVS "zmanim_skip": list of schedule ids)
+// KVS "zmanim_skip": schedule ids ticked "Skip on Yom Tov" (made before v9.3), off from candle lighting to Motzei
+// KVS "zmanim_wd" (v9.3): ids of weekday schedules, off on Erev Yom Tov and Yom Tov, from 00:00 to 24:00
 let holyNow = false;   // Shabbos or Yom Tov (input presses)
 let ytNow = false;     // Yom Tov (skipped schedules)
-function pauseSchedules() {
-  call("KVS.Get", { key: "zmanim_skip" }, function (k, ke) {
-   let skip = [];
-   if (ke === 0 && k && k.value) { try { skip = JSON.parse(k.value); } catch (x) { } }
-   if (!skip.length) return;
-   call("Schedule.List", {}, function (r, e) {
-    if (e !== 0 || !r || !r.jobs) { print("Schedule.List failed"); return; }
-    if (!ytNow) return;   // Yom Tov already over while this was running
-    let ch = false;
-    for (let i = 0; i < r.jobs.length; i++) {
-      let j = r.jobs[i];
-      if (!j.enable || !has(skip, j.id)) continue;
-      call("Schedule.Update", { id: j.id, enable: false });
-      if (!has(paused, j.id)) paused.push(j.id);
-      print("Paused schedule " + j.id);
-      ch = true;
-    }
-    if (ch) savePaused();
-   });
+let wdNow = false;     // Erev Yom Tov or Yom Tov, by the date: only Yom Tov schedules run
+function ids(key, cb) {
+  call("KVS.Get", { key: key }, function (r, e) {
+    let a = [];
+    if (e === 0 && r && r.value) { try { a = JSON.parse(r.value); } catch (x) { } }
+    cb(a);
   });
 }
-function resumeSchedules() {
-  if (!paused.length) return;
-  for (let i = 0; i < paused.length; i++) {
-    call("Schedule.Update", { id: paused[i], enable: true });
-    print("Resumed schedule " + paused[i]);
-  }
-  paused = [];
-  savePaused();
+function pauseSchedules() {                   // every schedule as it should be now: paused or not
+  ids("zmanim_skip", function (sk) { ids("zmanim_wd", function (wk) {
+    if (!sk.length && !wk.length && !paused.length) return;
+    call("Schedule.List", {}, function (r, e) {
+      if (e !== 0 || !r || !r.jobs) { print("Schedule.List failed"); Timer.set(10000, false, pauseSchedules); return; }
+      let p = [], ch = false;
+      for (let i = 0; i < r.jobs.length; i++) {
+        let j = r.jobs[i], off = (ytNow && has(sk, j.id)) || (wdNow && has(wk, j.id)), was = has(paused, j.id);
+        if (off && (was || j.enable)) p.push(j.id);
+        if (off ? !j.enable : !was) continue;
+        call("Schedule.Update", { id: j.id, enable: !off });
+        print((off ? "Paused schedule " : "Resumed schedule ") + j.id);
+        ch = true;
+      }
+      if (ch || p.length !== paused.length) { paused = p; savePaused(); }
+    });
+  }); });
 }
 function holyAction(e) {
-  if (!e.kind) return;
-  holyNow = e.kind === 1; ytNow = holyNow && !!e.yt;
-  if (ytNow) pauseSchedules(); else resumeSchedules();
+  if (e.wd !== undefined) wdNow = e.wd;
+  else if (e.kind) { holyNow = e.kind === 1; ytNow = holyNow && !!e.yt; }
+  else return;
+  pauseSchedules();
+}
+function wdSet(t) {                           // is it Erev Yom Tov or Yom Tov now? By the last begin / end, or else the next one
+  wdNow = false;
+  for (let i = 0; i < events.length; i++) if (events[i].wd !== undefined) {
+    if (due(events[i]) > t) { wdNow = !events[i].wd; return; }
+    wdNow = events[i].wd;
+  }
 }
 
 // temperature set-point for the thermo script (KVS thermo_sp<relay>, degrees x10) - zman schedules with "Set temperature"
@@ -568,6 +575,7 @@ function thEnd() { thB = false; if (thA) { thA = false; thNow(); } }
 function initRestore() {
   first = false;
   let n = now();
+  wdSet(n);
   for (let k = 0; k < CH.length; k++) {
     let last = null;
     for (let i = 0; i < events.length; i++) if (due(events[i]) <= n && events[i].sp !== undefined && events[i].ch === CH[k]) last = events[i];
@@ -581,7 +589,7 @@ function initRestore() {
   let lastHoly = null;
   for (let i = 0; i < events.length; i++) if (due(events[i]) <= n && events[i].kind) lastHoly = events[i];
   if (lastHoly) holyAction(lastHoly);
-  else resumeSchedules();
+  else pauseSchedules();
   lastT = n;
   occTick();
 }
@@ -603,9 +611,9 @@ function retry() {
         if (!v4 && a[0] !== "v3") return;
         offsetSec = a[1];
         for (let i = 3; i < a.length; i++)
-          { let k = Math.floor(a[i] / 4) % 4, mk = a[i] % 4 === 2, m = v4 ? Math.floor(a[i] / 16) % 4 : 0;   // markers: k = kind, m = 1 Yom Tov begins, 2 not (0: saved before v8.8, not known: taken as Yom Tov, as it was then); switching events: k = timing side, m = relay
+          { let k = Math.floor(a[i] / 4) % 4, mk = a[i] % 4 === 2, m = v4 ? Math.floor(a[i] / 16) % 4 : 0, x = mk && k === 3;   // markers: k = kind, m = 1 Yom Tov begins, 2 not (0: saved before v8.8, not known: taken as Yom Tov, as it was then); switching events: k = timing side, m = relay
           list.push({ t: a[2] + Math.floor(a[i] / (v4 ? 64 : 16)), on: mk ? null : a[i] % 4 === 1,
-                      kind: mk ? k : 0, ty: mk ? (k === 2 ? 2 : 1) : k, yt: mk && k === 1 && m !== 2, ch: mk ? undefined : (v4 ? m : CH[0]), why: "cached schedule" }); }
+                      kind: mk && !x ? k : 0, wd: x ? m === 1 : undefined, ty: mk ? (k === 2 ? 2 : 1) : k, yt: mk && k === 1 && m !== 2, ch: mk ? undefined : (v4 ? m : CH[0]), why: "cached schedule" }); }
       } catch (x) { return; }
       if (!list.length) return;
       events = list;
@@ -642,15 +650,32 @@ function refresh() {
   let today = Math.floor((t + offsetSec) / 86400);
   let list = [];
 
-  let R = {};                                  // zman schedules per relay
+  let R = {}, Y = {}, yd = [], ye = 0;         // zman schedules and Yom Tov schedules per relay, Yom Tov days, end of the last one
   function doRules(next, i) {
     i = i || 0;
     if (i >= CH.length) { next(); return; }
-    let c = CH[i]; R[c] = [];
-    call("KVS.Get", { key: kk("zmanim_rules", c) }, function (r, e) {
-      if (e === 0 && r && r.value) { try { R[c] = JSON.parse(r.value); } catch (x) { } }
-      doRules(next, i + 1);
-    });
+    let c = CH[i];
+    ids(kk("zmanim_rules", c), function (a) { R[c] = a; ids(kk("zmanim_yt", c), function (b) { Y[c] = b; doRules(next, i + 1); }); });
+  }
+  // v9.3: a day of the times file, type 3: 3,0,0,0,0,clocks (1 = forward, 2 = back),part,holiday,00:00 that day,name
+  //   part 1 = Erev, 2 = 1st day, 3 = 2nd day; holiday 1 Pesach, 2 Shvii, 3 Shavuos, 4 RH, 5 YK, 6 Sukkos, 7 Shmini Atzeres
+  // KVS "zmanim_yt" (per relay): [[minutes after 00:00, part, holidays (bit 0 = Pesach .. bit 6), on 1/0, enabled 1/0, press rule, set-point x10], ...]
+  function ytDay(f, memo, lo, hi) {
+    let m = f[8], z = f[5] === 1 ? -3600 : f[5] === 2 ? 3600 : 0;
+    if (m < t - 432000 || m > hi) return;
+    yd.push([m, f[6], f[7]]);
+    if (m !== ye) { if (ye) list.push({ t: ye, on: null, wd: false, ty: 1, why: "End of Yom Tov" }); list.push({ t: m, on: null, wd: true, ty: 1, why: memo }); }
+    ye = m + 86400 + z;
+    for (let ci = 0; ci < CH.length; ci++) {
+      let c = CH[ci], a = Y[c];
+      for (let k = 0; k < a.length; k++) {
+        let r = a[k], u = m + r[0] * 60 + (r[0] >= 120 ? z : 0);
+        if (!r[4] || r[1] !== f[6] || !(r[2] & (1 << (f[7] - 1))) || u < lo) continue;
+        let q = { t: u, on: null, kind: 0, ch: c, why: memo };
+        if (typeof r[6] === "number") q.sp = r[6]; else { q.on = r[3] === 1; q.ia = r[5] || ""; }
+        list.push(q);
+      }
+    }
   }
   // times file v2 (plain text, one event per line): type,sunset,tz85,tz708,tz6,mode,shab,yt,first,memo
   // exact unix seconds - see tools/make-times.mjs. Rounding rules:
@@ -670,6 +695,7 @@ function refresh() {
         for (let k = 0; k < 9; k++) { let q = b.indexOf(",", c); f.push(num(b.slice(c, q))); c = q + 1; }
         let memo = b.slice(c, e);
         pos = e + 1;
+        if (f[0] === 3) { ytDay(f, memo, lo, hi); continue; }
         let type = f[0], mode = f[5], shab = f[6] === 1, ytd = f[7] === 1, firstN = f[8] === 1;
         // candle lighting: sunset minus N. Second night of Yom Tov / Yom Tov after Shabbos: no candle lighting time,
         // the Motzei time of the day that's ending is used ("Yom Tov night"). Motzei: per Motzei setting.
@@ -693,6 +719,8 @@ function refresh() {
         }
       }
       b = null;
+      if (ye) list.push({ t: ye, on: null, wd: false, ty: 1, why: "End of Yom Tov" });
+      YD = yd;
       next();
     });
   }
@@ -702,7 +730,7 @@ function refresh() {
       events = list;
       print("Loaded " + events.length + " events:");
       listEvents();
-      if (first) initRestore();
+      if (first) initRestore(); else { wdSet(now()); pauseSchedules(); }
       saveSched();
       schedRefresh(CFG.refreshHrs * 3600000);
   }); });

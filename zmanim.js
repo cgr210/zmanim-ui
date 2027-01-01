@@ -426,7 +426,7 @@ function devRaw(d) {
   var p = rpcAt(d.base, "Schedule.List").then(function (r) { raw.jobs = r.jobs || []; })
     .then(function () {
       var kv = {};
-      return ["zmanim_s*", "zmanim_r*", "zmanim_i*", "zmanim_k*"].reduce(function (q, pat) {
+      return ["zmanim_s*", "zmanim_r*", "zmanim_i*", "zmanim_k*"].concat(ytOk(d) ? ["zmanim_y*", "zmanim_w*"] : []).reduce(function (q, pat) {
         return q.then(function () { return kvMany(d.base, pat).then(function (o) { for (var k in o) kv[k] = o[k]; }); });
       }, Promise.resolve()).then(function () { raw.kv = kv; }, function () { raw.kv = null; });   // null: read keys one by one
     })
@@ -453,6 +453,8 @@ function loadSchedules(d) {                    // one request at a time: the mai
     function js(v, dflt) { try { return v === null || v === undefined ? dflt : JSON.parse(v); } catch (e) { return dflt; } }
     return kvOne(d, raw, "zmanim_skip").then(function (v) { d.sk = js(v, []); })
       .then(function () { return kvOne(d, raw, rkey(d)); }).then(function (v) { d.rj = rjDec(js(v, [])); })
+      .then(function () { return ytOk(d) ? kvOne(d, raw, "zmanim_wd") : null; }).then(function (v) { d.wd = js(v, []); })
+      .then(function () { return ytOk(d) ? kvOne(d, raw, ikey(d, "zmanim_yt")) : null; }).then(function (v) { d.yj = rjDec(js(v, [])); })
       .then(function () { return kvOne(d, raw, ikey(d, "zmanim_in")); }).then(function (v) { d.inp = v === null ? "" : String(v); })
       .then(function () { return kvOne(d, raw, ikey(d, "zmanim_ia")); }).then(function (v) { d.ia = v === null ? "" : String(v); })
       .then(function () { return kvOne(d, raw, "zmanim_kinds"); }).then(function (v) { d.kind = js(v, {})[d.sw] || ""; })
@@ -525,6 +527,88 @@ function ocTxt(d) {                               // what a sensor sees
   var n = d.sum && d.sum.sn; if (!n) return d.sum && !ocNew(d) ? "Needs script v9.1" : "Setting up";
   return n[2] ? "Off for Shabbos / Yom Tov" : !n[1] ? "Off, the times aren't known" : n[0] < 0 ? "Starting up" : n[0] === 0 ? "Somebody is there" : "Empty for " + minTxt(n[0]);
 }
+// ---- Yom Tov schedules (script v9.3). A schedule at a fixed time is for weekdays or for Yom Tov, as on the PLC:
+// on Erev Yom Tov and Yom Tov (00:00 to 24:00) only the Yom Tov schedules run, even if there are none.
+// KVS zmanim_yt (per output): [[minutes, part 1 Erev / 2 1st / 3 2nd day, holidays (bits), on, enabled, press rule, set-point], ...]
+// KVS zmanim_wd (per device): ids of the weekday schedules. A schedule made before v9.3 isn't in it: it carries on as it was.
+var YP = ["", "Erev", "1st day", "2nd day"], YALL = 127;
+var YN = [["Pesach", "Erev Pesach", "Pesach", "Pesach"], ["Shvii shel Pesach", "Erev Shvii", "Shvii shel Pesach", "Acharon shel Pesach"], ["Shavuos", "Erev Shavuos", "Shavuos", "Shavuos"],
+  ["Rosh Hashana", "Erev Rosh Hashana", "Rosh Hashana", "Rosh Hashana"], ["Yom Kippur", "Erev Yom Kippur", "Yom Kippur", ""], ["Sukkos", "Erev Sukkos", "Sukkos", "Sukkos"],
+  ["Shmini Atzeres", "Hoshana Rabba", "Shmini Atzeres", "Simchas Torah"]];
+function ytOk(d) { return !!(d && d.sum && d.sum.v >= 93); }
+function isWd(d, j) { return (d.wd || []).indexOf(j.id) >= 0; }
+function yName(part, hol) {                       // "Erev Pesach", "Pesach, 1st day", "Acharon shel Pesach"
+  return YN[hol - 1][part] + (part > 1 && (hol === 1 || hol === 3 || hol === 4 || hol === 6) ? ", " + YP[part] : "");
+}
+function ytxt(r) {                                // which days a Yom Tov schedule is for
+  if ((r[2] & YALL) === YALL) return YP[r[1]] + (r[1] === 1 ? " of every Yom Tov" : ", every Yom Tov");
+  var n = YN.map(function (x) { return x[r[1]]; }).filter(function (x, i) { return x && (r[2] & (1 << i)); });
+  return (r[1] > 1 ? YP[r[1]] + ": " : "") + n.join(", ");
+}
+function yAct(r) { return typeof r[6] === "number" ? spTxt(r[6], r[7]) : r[3] ? "On" : "Off"; }
+function mhm(m) { return p2(Math.floor(m / 60)) + ":" + p2(m % 60); }
+function dayOf(t, off) { return Math.floor((t + O(t, off)) / 86400); }
+function yDay(d, day) { return ((d.sum && d.sum.yd) || []).filter(function (y) { return dayOf(y[0], d.sum.off) === day; })[0] || null; }   // the day's [midnight, part, holiday], or null
+function yErev(d) {                               // an Erev Yom Tov in the next 7 days that nothing is set for
+  var s = d.sum; if (!ytOk(d) || !s.ts || !d.sj || isSens(d)) return "";
+  var on = d.sj.filter(function (j) { return j.fx && j.en || (s.paused || []).indexOf(j.id) >= 0; }), t0 = dayOf(s.ts, s.off);
+  if (!on.some(function (j) { return isWd(d, j); }) || on.some(function (j) { return !isWd(d, j); })) return "";
+  var y = (s.yd || []).filter(function (y) { var n = dayOf(y[0], s.off) - t0; return y[1] === 1 && n >= 0 && n <= 7 && !(d.yj || []).some(function (r) { return r[4] && r[1] === 1 && (r[2] & (1 << (y[2] - 1))); }); })[0];
+  return y ? "Nothing is set for " + yName(1, y[2]) + ", " + dayLabel(y[0], s.ts, s.off) : "";
+}
+// the Erev and Yom Tov days of the coming 13 months, for the form
+var YEAR = null, YEARL = false, YH = { "1-14": [1, 1], "1-15": [2, 1], "1-16": [3, 1], "1-20": [1, 2], "1-21": [2, 2], "1-22": [3, 2], "3-5": [1, 3], "3-6": [2, 3], "3-7": [3, 3], "6-29": [1, 4], "7-1": [2, 4], "7-2": [3, 4],
+  "7-9": [1, 5], "7-10": [2, 5], "7-14": [1, 6], "7-15": [2, 6], "7-16": [3, 6], "7-21": [1, 7], "7-22": [2, 7], "7-23": [3, 7] };
+function ytYear() {
+  if (YEAR || YEARL || !DEVS[0].sum) return;
+  YEARL = true;
+  hebcalLib().then(function (hc) {
+    var s = DEVS[0].sum, t0 = dayOf(s.ts, s.off); YEAR = [];
+    for (var i = 0; i < 396; i++) {
+      var g = new Date((t0 + i) * 86400000), h = new hc.HDate(new Date(g.getUTCFullYear(), g.getUTCMonth(), g.getUTCDate(), 12)), y = YH[h.getMonth() + "-" + h.getDate()];
+      if (y) YEAR.push({ g: g, p: y[0], h: y[1], heb: h.renderGematriya(true) });
+    }
+    spv();
+  }).catch(function () { YEARL = false; var e = $("yprev"); if (e) e.innerHTML = '<p class="hint">The coming dates need internet.</p>'; });
+}
+function gdate(g) { return DN[g.getUTCDay()] + " " + g.getUTCDate() + " " + MON[g.getUTCMonth()]; }
+function ypv() {                                  // under a fixed time: when a Yom Tov schedule runs, or when a weekday one doesn't
+  var w = $("wprev"), el = $("yprev"); if (!w || !ytOk(SEL)) return;
+  if (!YEAR) { w.textContent = "On Erev Yom Tov and Yom Tov it doesn't run."; el.innerHTML = ""; ytYear(); return; }
+  var a = YEAR[0], b = a; YEAR.some(function (y, i) { if (i && y.g - b.g > 86400000) return true; b = y; });
+  w.textContent = "On Erev Yom Tov and Yom Tov it doesn't run. Next time: " + gdate(a.g) + " to " + gdate(b.g) + " (" + YN[a.h - 1][0] + ").";
+  var l = YEAR.filter(function (y) { return y.p === YPART && (YMASK & (1 << (y.h - 1))); });
+  el.innerHTML = !YPART ? "" : !l.length ? '<p class="hint">Choose at least one Yom Tov.</p>' : '<p class="sprev-h">It runs on:</p><table class="sprev-t"><tbody>' + l.slice(0, 7).map(function (y) {
+    return "<tr><td>" + gdate(y.g) + (innerWidth < 560 ? "" : " " + y.g.getUTCFullYear()) + '</td><td class="sprev-tm">' + esc($("stm").value) + "</td><td>" + esc(yName(y.p, y.h)) + '</td><td class="sprev-r"><span lang="he" dir="rtl">' + esc(y.heb) + "</span></td></tr>";
+  }).join("") + "</tbody></table>";
+}
+// the form: Weekdays or Yom Tov; one part (Erev, 1st day or 2nd day); the names follow the part
+var YKIND = 0, YPART = 0, YMASK = YALL;
+function ykind(k) { YKIND = k; sform(); }
+function ypart(p) { YPART = p; msg(""); yform(); }
+function yhol(i) { if (i < 0) YMASK = YMASK === YALL ? 0 : YALL; else YMASK = YMASK === YALL ? 1 << i : YMASK ^ (1 << i); yform(); }
+function yform() {
+  var ok = ytOk(SEL), yt = ok && YKIND === 1, old = ok && typeof ED === "number" && SEL.sj.some(function (j) { return j.id === ED && !isWd(SEL, j); });
+  $("ykinds").hidden = !ok; $("yt").hidden = !yt; $("wk").hidden = yt;
+  $("yold").hidden = !old; $("sskl").hidden = $("sskh").hidden = ok; $("wprev").hidden = !ok || (old && $("yos").value !== "wd");
+  if (!ok) return;
+  [0, 1].forEach(function (k) { $("yk" + k).setAttribute("aria-pressed", k === YKIND); });
+  $("yparts").innerHTML = [1, 2, 3].map(function (p) { return '<button type="button" aria-pressed="' + (p === YPART) + '" onclick="ypart(' + p + ')">' + YP[p] + "</button>"; }).join("");
+  $("yhols").innerHTML = '<button type="button" aria-pressed="' + (YMASK === YALL) + '" onclick="yhol(-1)">Every Yom Tov</button>' + YN.map(function (x, i) {
+    var n = x[YPART]; return '<button type="button" aria-pressed="' + (YMASK !== YALL && !!(YMASK & (1 << i)) && !!n) + '"' + (n ? "" : " disabled") + ' onclick="yhol(' + i + ')">' + esc(n || x[0]) + "</button>"; }).join("");
+  ypv();
+}
+// the schedule at a fixed time that ran last on this output (weekday or Yom Tov), for what a change puts in force at once
+function lastRun(d, ok) {
+  var ts = d.sum.ts, off = d.sum.off, day0 = dayOf(ts, off), best = null, bt = 0;
+  function see(x, day, sec) { var t = wall(day * 86400 + sec, off); if (t <= ts && t > bt) { bt = t; best = x; } }
+  for (var k = 0; k < 8; k++) {
+    var y = yDay(d, day0 - k), wd = (day0 - k + 4) % 7;
+    (d.sj || []).forEach(function (j) { if (j.fx && (j.en || (d.sum.paused || []).indexOf(j.id) >= 0) && ok(j) && j.d.indexOf(wd) >= 0 && !(y && isWd(d, j))) see(j, day0 - k, +j.t.slice(0, 2) * 3600 + +j.t.slice(3) * 60); });
+    if (y) (d.yj || []).forEach(function (r) { var x = { a: typeof r[6] === "number" ? "sp" : !!r[3], sp: r[6], sm: !!r[7], ia: r[5] || "" }; if (r[4] && r[1] === y[1] && (r[2] & (1 << (y[2] - 1))) && ok(x)) see(x, day0 - k, r[0] * 60); });
+  }
+  return best;
+}
 // upcoming events for a device: zmanim events from the script + its fixed-time schedules, next 7 days
 function upcoming(d) {
   var s = d.sum; if (!s || s.ts === undefined) return [];
@@ -543,8 +627,8 @@ function upcoming(d) {
     for (var k = 0; k <= 7; k++) {
       var day = day0 + k; if (j.d.indexOf((day + 4) % 7) < 0) continue;
       var t = wall(day * 86400 + sec, s.off); if (t <= s.ts || t > end) continue;
-      var skip = (d.sk || []).indexOf(j.id) >= 0 && win.some(function (w) { return t >= w[0] && t < w[1]; });
-      list.push({ t: t, on: j.a === "sp" ? null : j.a, sp: j.a === "sp" ? j.sp : undefined, sm: j.a === "sp" && j.sm, why: skip ? "Schedule, skipped for " + skDays(d) : "Schedule", kind: 0, skip: skip });
+      var yday = isWd(d, j) && yDay(d, day), skip = !!yday || ((d.sk || []).indexOf(j.id) >= 0 && win.some(function (w) { return t >= w[0] && t < w[1]; }));
+      list.push({ t: t, on: j.a === "sp" ? null : j.a, sp: j.a === "sp" ? j.sp : undefined, sm: j.a === "sp" && j.sm, why: yday ? "Weekday schedule, not on " + yName(yday[1], yday[2]) : skip ? "Schedule, skipped for " + skDays(d) : "Schedule", kind: 0, skip: skip });
     }
   });
   // hide a zman's information line when a zman schedule already switches near it
@@ -668,7 +752,7 @@ function senLine(d, i) {                          // the room's occupancy sensor
   return '<button class="sen' + (there ? " is-there" : "") + '" onclick="pick(' + i + ')" aria-label="Occupancy sensor of ' + esc(d.room) + ": " + esc(d.err ? "not reachable" : ocTxt(d)) + ', open"><span class="lamp" aria-hidden="true"></span>' + esc(d.err ? "Sensor not reachable" : ocTxt(d)) + "</button>";
 }
 function card(d, i) {
-    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
+    var s = d.sum, on = s && s.relay, note = d.err || statusNote(s) || yErev(d), nx = null, tz = s ? thZone(d) : null, nowTxt = "", setTxt = "";
     if (s) upcoming(d).some(function (e) { if ((e.on !== null || e.sp !== undefined) && !e.skip) { nx = e; return true; } });
     var nextTxt = !s ? "" : nx ? (nx.sp !== undefined ? "Set to " + c10(nx.sp) : "Turns " + (nx.on ? "on" : "off")) + " " + atTxt(nx.t, s) : "Nothing scheduled this week";
     if (tz) {                                     // temperature control: the pool now, its set-point (or override), the next real change
@@ -862,11 +946,11 @@ function rtxt(r) {
   return (r[0] === 1 ? "Candle lighting" : "Motzei") + (r[1] ? ", " + Math.abs(r[1]) + " min " + (r[1] < 0 ? "before" : "after") : "");
 }
 function slist() {
-  var d = SEL, s = d.sum, paused = (s && s.paused) || [], h = "";
+  var d = SEL, s = d.sum, paused = (s && s.paused) || [], ok = ytOk(d), h = "", y = "", z = "", er = yErev(d);
   (d.sj || []).forEach(function (j, i) {
-    var p = paused.indexOf(j.id) >= 0, skip = d.sk.indexOf(j.id) >= 0;
+    var p = paused.indexOf(j.id) >= 0, skip = d.sk.indexOf(j.id) >= 0, old = ok && !isWd(d, j);
     var what = j.a === "sp" ? spTxt(j.sp, j.sm) : j.a !== null ? (j.a ? "On" : "Off") : (j.m === "Shelly.Update" ? "Firmware update" : esc(j.m || "Other action"));
-    var tags = (skip ? '<span class="tag">Skips ' + skDays(d) + "</span>" : "") + (p ? '<span class="tag">Paused now</span>' : "") + itag(d, j.ia);
+    var tags = (skip ? '<span class="tag">Skips ' + skDays(d) + "</span>" : old && j.a !== null ? '<span class="tag">Runs on Yom Tov too</span>' : "") + (p ? '<span class="tag">Paused now</span>' : "") + itag(d, j.ia);
     var body = '<span class="sch-when">' + (j.t || "Custom") + "</span>" +
         '<span class="sch-what ' + (j.a === null ? "" : j.a ? "on" : "off") + '">' + what + "</span>" +
         '<span class="sch-days">' + (j.t ? dtxt(j.d) : esc(j.ts)) + "</span>" + (tags ? '<span class="sch-tags">' + tags + "</span>" : "");
@@ -875,17 +959,25 @@ function slist() {
             : '<div class="sch-main">' + body + '<span class="sch-ctl"><button onclick="sktog(' + i + ')">' + (skip ? "Run on " : "Skip ") + (ytOnly(d) ? "Yom Tov" : "Shabbos") + '</button><button onclick="sdel(' + i + ')">Delete</button></span></div>') +
       tgl(j.en || p, "sen(" + i + ")", (j.t || "Schedule") + " schedule active", false, true) + "</li>";
   });
+  (d.yj || []).map(function (r, i) { return [r, i]; }).sort(function (a, b) { return a[0][1] - b[0][1] || a[0][0] - b[0][0]; }).forEach(function (x) {
+    var r = x[0], i = x[1], it = typeof r[6] === "number" ? "" : itag(d, r[5] || "");
+    y += '<li class="sch' + (r[4] ? "" : " off") + '"><button class="sch-main" onclick="yedit(' + i + ')" aria-label="Edit ' + esc(mhm(r[0]) + " " + yAct(r) + ", " + ytxt(r)) + '"><span class="sch-when">' + mhm(r[0]) + "</span>" +
+        '<span class="sch-what ' + (typeof r[6] === "number" || r[3] ? "on" : "off") + '">' + yAct(r) + '</span><span class="sch-days">' + esc(ytxt(r)) + "</span>" + (it ? '<span class="sch-tags">' + it + "</span>" : "") +
+        '<span class="sch-go" aria-hidden="true"></span></button>' + tgl(r[4], "yen(" + i + ")", mhm(r[0]) + " Yom Tov schedule active", false, true) + "</li>";
+  });
   (d.rj || []).forEach(function (r, i) {
     var it = typeof r[6] === "number" ? "" : itag(d, r[5] || "");
-    h += '<li class="sch zman' + (r[4] ? "" : " off") + '">' +
+    z += '<li class="sch zman' + (r[4] ? "" : " off") + '">' +
       '<button class="sch-main" onclick="redit(' + i + ')" aria-label="Edit ' + esc(rtxt(r)) + '"><span class="sch-when">' + rtxt(r) + "</span>" +
         '<span class="sch-what ' + (typeof r[6] === "number" || r[2] ? "on" : "off") + '">' + (typeof r[6] === "number" ? spTxt(r[6], r[7]) : r[2] ? "On" : "Off") + "</span>" +
         '<span class="sch-days">' + (r[3] ? FL[r[3]] : "Every time") + "</span>" + (it ? '<span class="sch-tags">' + it + "</span>" : "") +
         '<span class="sch-go" aria-hidden="true"></span></button>' +
       tgl(r[4], "ren(" + i + ")", rtxt(r) + " schedule active", false, true) + "</li>";
   });
-  $("sl").innerHTML = h || '<li class="empty">No schedules yet.</li>';
-  $("cpall").hidden = !((d.sj || []).some(function (j) { return j.fx; }) || (d.rj || []).length);
+  function hd(t, l) { return l ? '<li class="sch-h"><h4>' + t + "</h4></li>" + l : ""; }
+  $("sl").innerHTML = (er ? '<li class="sch-w">' + esc(er) + ". The weekday schedules don't run that day, so it stays as it was.</li>" : "") +
+    (ok ? hd("Weekdays", h) + hd("Yom Tov", y) + hd("Candle lighting and Motzei", z) : h + z) || '<li class="empty">No schedules yet.</li>';
+  $("cpall").hidden = !((d.sj || []).some(function (j) { return j.fx; }) || (d.rj || []).length || (d.yj || []).length);
 }
 
 // ---- copy schedules to another device or output
@@ -896,8 +988,10 @@ function cpopen(kind, i) {
   if (kind === "all") {
     (d.sj || []).forEach(function (j) { if (j.fx) items.push({ j: j }); });
     (d.rj || []).forEach(function (r) { items.push({ r: r }); });
+    (d.yj || []).forEach(function (r) { items.push({ y: r }); });
     label = "all " + items.length + " schedules";
   } else if (kind === "j") { var j = d.sj[i]; items.push({ j: j }); label = "the " + j.t + " " + (j.a === "sp" ? spTxt(j.sp, j.sm) : j.a ? "On" : "Off") + " schedule (" + dtxt(j.d) + ")"; }
+  else if (kind === "y") { var q = d.yj[i]; items.push({ y: q }); label = "the " + mhm(q[0]) + " " + yAct(q) + " schedule (" + ytxt(q) + ")"; }
   else { var r = d.rj[i]; items.push({ r: r }); label = "the " + rtxt(r) + " " + (typeof r[6] === "number" ? spTxt(r[6], r[7]) : r[2] ? "On" : "Off") + " schedule"; }
   var all = cptargets(d);
   if (!all.length) { msg("There's no other device or output to copy to."); return; }
@@ -914,8 +1008,8 @@ function cpopen(kind, i) {
     $("cpbox").scrollIntoView({ behavior: "smooth", block: "center" });
   });
 }
-function cptemp(it) { return it.j ? it.j.a === "sp" : typeof it.r[6] === "number"; }
-function cpfits(it, t) { return cptemp(it) === !!t.thz; }
+function cptemp(it) { return it.j ? it.j.a === "sp" : typeof (it.r || it.y)[6] === "number"; }
+function cpfits(it, t) { return cptemp(it) === !!t.thz && (!it.y || ytOk(t)); }
 function cpmix(items) {                           // 0 all on/off, 1 all temperature, 2 both
   var n = items.filter(cptemp).length; return n === items.length ? 1 : n ? 2 : 0;
 }
@@ -935,20 +1029,25 @@ function cpgo() {
     return p.then(function () {
       // fresh copy of the target's schedules first, so nothing on it is overwritten or doubled
       return loadSchedules(t).then(function () {
-        var rj = (t.rj || []).slice(), newR = 0, q = Promise.resolve();
+        var rj = (t.rj || []).slice(), yj = (t.yj || []).slice(), newR = 0, newY = 0, q = Promise.resolve();
         items.forEach(function (it) {
           if (!cpfits(it, t)) return;               // temperature only to temperature outputs, on/off only to the others
-          if (ocUses(it.r ? it.r[5] : it.j.ia) && ocWhy(t)) { nosens.push(t.name); return; }
+          if (ocUses(it.j ? it.j.ia : (it.r || it.y)[5]) && ocWhy(t)) { nosens.push(t.name); return; }
           if (it.r) {
             if (rj.some(function (x) { return same(x.slice(0, 4), it.r.slice(0, 4)); })) { skipped.push(t.name); return; }
             rj.push(it.r.slice()); newR++;
+            return;
+          }
+          if (it.y) {
+            if (yj.some(function (x) { return same(x.slice(0, 4), it.y.slice(0, 4)) && x[6] === it.y[6]; })) { skipped.push(t.name); return; }
+            yj.push(it.y.slice()); newY++;
             return;
           }
           var j = it.j;
           if ((t.sj || []).some(function (x) { return x.fx && x.ts === j.ts && x.a === j.a && x.sp === j.sp && !!x.sm === !!j.sm; })) { skipped.push(t.name); return; }
           q = q.then(function () {
             return rpcAt(t.base, "Schedule.Create", { enable: j.en, timespec: j.ts, calls: jcalls(t, j.a, j.ia, j.sp, j.sm) })
-              .then(function (c) { done.push(t.name); if (src.sk.indexOf(j.id) >= 0) return skset(t, c.id, true); });
+              .then(function (c) { done.push(t.name); if (src.sk.indexOf(j.id) >= 0) return skset(t, c.id, true); if (isWd(src, j)) return ytOk(t) ? wdset(t, c.id, true) : skset(t, c.id, true); });
           });
         });
         if (newR) q = q.then(function () {
@@ -956,6 +1055,7 @@ function cpgo() {
           if (val.length > 250) throw new Error("too many zman schedules for its storage");
           return rpcAt(t.base, "KVS.Set", { key: rkey(t), value: val }).then(function () { done.push(t.name); return core(t, "cmd=refresh"); });
         });
+        if (newY) q = q.then(function () { t.yj = yj; return ysave(t).then(function () { done.push(t.name); }); });
         return q;
       }).catch(function (e) { errs.push(t.name + ": " + e.message); })
         .then(function () { return refreshDev(t, true); });
@@ -974,23 +1074,26 @@ function after(p) {                              // run a change, then reload th
   var d = SEL; msg("Saving");
   return p.then(function () { return refreshDev(d, true); }).then(function () { return iforce(d); }).then(function () { return spforce(d); }).catch(function (e) { msg("Failed: " + e.message); throw e; });
 }
-function skset(d, id, on) {                    // the skip list is one per device, shared by its relays: read it fresh first
-  return rpcAt(d.base, "KVS.Get", { key: "zmanim_skip" }).then(function (r) { return JSON.parse(r.value); }).catch(function () { return []; })
-    .then(function (sk) {
-      var i = sk.indexOf(id); if (on && i < 0) sk.push(id); if (!on && i >= 0) sk.splice(i, 1);
-      DEVS.forEach(function (x) { if (x.base === d.base) x.sk = sk.slice(); });
-      return rpcAt(d.base, "KVS.Set", { key: "zmanim_skip", value: JSON.stringify(sk) });
+function lset(d, key, prop, id, on) {            // a list of schedule ids is one per device, shared by its relays: read it fresh first
+  return rpcAt(d.base, "KVS.Get", { key: key }).then(function (r) { return JSON.parse(r.value); }).catch(function () { return []; })
+    .then(function (l) {
+      var i = l.indexOf(id); if (on ? i >= 0 : i < 0) return;
+      if (on) l.push(id); else l.splice(i, 1);
+      DEVS.forEach(function (x) { if (x.base === d.base) x[prop] = l.slice(); });
+      return rpcAt(d.base, "KVS.Set", { key: key, value: JSON.stringify(l) });
     });
 }
+function skset(d, id, on) { return lset(d, "zmanim_skip", "sk", id, on); }
+function wdset(d, id, on) { return ytOk(d) ? lset(d, "zmanim_wd", "wd", id, on).then(function () { return core(d, "cmd=refresh"); }) : Promise.resolve(); }
 function sktog(i) { var d = SEL, j = d.sj[i]; after(skset(d, j.id, d.sk.indexOf(j.id) < 0)).then(function () { msg(""); }); }
 function sen(i) {
   var d = SEL, j = d.sj[i];
-  if (((d.sum && d.sum.paused) || []).indexOf(j.id) >= 0) { msg("Paused for Shabbos/Yom Tov. It resumes at Motzei Shabbos / YT."); return; }
+  if (((d.sum && d.sum.paused) || []).indexOf(j.id) >= 0) { msg(isWd(d, j) ? "Paused for Yom Tov. It carries on the day after." : "Paused for Shabbos/Yom Tov. It resumes at Motzei Shabbos / YT."); return; }
   after(rpcAt(d.base, "Schedule.Update", { id: j.id, enable: !j.en })).then(function () { msg(""); });
 }
 function sdel(i) {
   var d = SEL, id = d.sj[i].id;
-  if (confirm("Delete this schedule?")) after(rpcAt(d.base, "Schedule.Delete", { id: id }).then(function () { return d.sk.indexOf(id) >= 0 ? skset(d, id, false) : null; })).then(function () { sclose(); msg("Deleted"); });
+  if (confirm("Delete this schedule?")) after(rpcAt(d.base, "Schedule.Delete", { id: id }).then(function () { return skset(d, id, false); }).then(function () { return wdset(d, id, false); })).then(function () { sclose(); msg("Deleted"); });
 }
 function rsave(d) {
   var v = JSON.stringify(rjEnc(d.rj));
@@ -998,10 +1101,19 @@ function rsave(d) {
   return rpcAt(d.base, "KVS.Set", { key: rkey(d), value: v }).then(function () { return core(d, "cmd=refresh"); })
     .then(function () { return new Promise(function (ok) { setTimeout(ok, 2500); }); });
 }
+function ysave(d) {
+  var v = JSON.stringify(rjEnc(d.yj || []));
+  if (v.length > 250) return Promise.reject(new Error("too many Yom Tov schedules on this output for the device's storage"));
+  return rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_yt"), value: v }).then(function () { return core(d, "cmd=refresh"); })
+    .then(function () { return new Promise(function (ok) { setTimeout(ok, 2500); }); });
+}
+function ychange(f) { var d = SEL, old = JSON.stringify(d.yj || []); d.yj = d.yj || []; f(d.yj); return after(ysave(d).catch(function (e) { d.yj = JSON.parse(old); throw e; })); }
+function yen(i) { ychange(function (l) { l[i][4] = l[i][4] ? 0 : 1; }).then(function () { msg(""); }); }
+function ydel(i) { if (confirm("Delete this schedule?")) ychange(function (l) { l.splice(i, 1); }).then(function () { sclose(); msg("Deleted"); }); }
 function rchange(f) { var d = SEL, old = JSON.stringify(d.rj || []); d.rj = d.rj || []; f(d.rj); return after(rsave(d).catch(function (e) { d.rj = JSON.parse(old); throw e; })); }
 function ren(i) { rchange(function (rj) { rj[i][4] = rj[i][4] ? 0 : 1; }).then(function () { msg(""); }); }
-function scopy() { var d = SEL; if (typeof ED === "string") cpopen("r", +ED.slice(1)); else cpopen("j", d.sj.map(function (j) { return j.id; }).indexOf(ED)); }
-function sdelEd() { var d = SEL; if (typeof ED === "string") rdel(+ED.slice(1)); else sdel(d.sj.map(function (j) { return j.id; }).indexOf(ED)); }
+function scopy() { var d = SEL; if (typeof ED === "string") cpopen(ED.charAt(0), +ED.slice(1)); else cpopen("j", d.sj.map(function (j) { return j.id; }).indexOf(ED)); }
+function sdelEd() { var d = SEL; if (typeof ED === "string") (ED.charAt(0) === "y" ? ydel : rdel)(+ED.slice(1)); else sdel(d.sj.map(function (j) { return j.id; }).indexOf(ED)); }
 function sadd() { sreset(); msg(""); $("sform").hidden = false; $("sadd").hidden = true; $("sform").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
 function sclose() { sreset(); msg(""); $("sform").hidden = true; $("sadd").hidden = false; }
 function rdel(i) { if (confirm("Delete this schedule?")) rchange(function (rj) { rj.splice(i, 1); }).then(function () { sclose(); msg("Deleted"); }); }
@@ -1083,33 +1195,13 @@ function iread() {                               // the form's rule, or false if
 }
 function spforce(d) {                           // after a change: the set-point of the time schedule that ran last
   if (!d.thz || !d.sum || !d.sum.ts) return;
-  var ts = d.sum.ts, off = d.sum.off, lw = ts + O(ts, off), day0 = lw - lw % 86400, best = null, bt = 0;
-  (d.sj || []).forEach(function (j) {
-    if (!j.fx || !j.en || j.a !== "sp") return;
-    var sec = +j.t.slice(0, 2) * 3600 + +j.t.slice(3) * 60;
-    for (var k = 0; k < 8; k++) {
-      var wd = (new Date(day0 * 1000).getUTCDay() - k + 7) % 7;
-      if (j.d.indexOf(wd) < 0) continue;
-      var t = wall(day0 - k * 86400 + sec, off);
-      if (t <= ts) { if (t > bt) { bt = t; best = j; } break; }
-    }
-  });
+  var best = lastRun(d, function (j) { return j.a === "sp"; });
   if (best) return rpcAt(d.base, "KVS.Set", { key: "thermo_sp" + d.sw, value: String(spEnc(best.sp, best.sm)) })
     .then(function () { if (THC[d.base || ""]) return thCmd(d, "reload"); });
 }
 function iforce(d) {                            // after a change: put the rule of the time schedule that ran last in force now
   if (!ion(d) || !iok(d) || !d.sum || !d.sum.ts) return;
-  var ts = d.sum.ts, off = d.sum.off, lw = ts + O(ts, off), day0 = lw - lw % 86400, best = null, bt = 0;
-  (d.sj || []).forEach(function (j) {
-    if (!j.fx || !j.en || j.ia === null) return;
-    var sec = +j.t.slice(0, 2) * 3600 + +j.t.slice(3) * 60;
-    for (var k = 0; k < 8; k++) {
-      var wd = (new Date(day0 * 1000).getUTCDay() - k + 7) % 7;
-      if (j.d.indexOf(wd) < 0) continue;
-      var t = wall(day0 - k * 86400 + sec, off);
-      if (t <= ts) { if (t > bt) { bt = t; best = j; } break; }
-    }
-  });
+  var best = lastRun(d, function (j) { return j.ia !== null; });
   if (best) return rpcAt(d.base, "KVS.Set", { key: ikey(d, "zmanim_ia"), value: best.ia }).then(function () { d.ia = best.ia; if (d === SEL) ishow(); if (d === OD) ipShow(); });
 }
 function isave() {                               // tick boxes: save on the device, input Detached, schedules carry a press rule
@@ -1396,7 +1488,7 @@ function sform() {
   }
   if (SEL && SEL.thz) { var lm = thLim(SEL.thc); $("sact").min = lm.lo / 10; $("sact").max = lm.hi / 10; }
   ishow();
-  $("sskt").textContent = ytOnly(SEL) ? "Skip on Yom Tov" : "Skip on Shabbos and Yom Tov"; $("sskh").hidden = !ytOnly(SEL);
+  $("sskt").textContent = ytOnly(SEL) ? "Skip on Yom Tov" : "Skip on Shabbos and Yom Tov"; yform(); if (!ytOk(SEL)) $("sskh").hidden = !ytOnly(SEL);
   $("fx").hidden = tg > 0; $("zm").hidden = tg === 0;
   $("smn").hidden = $("sof").value === "0";
   var opts = tg === 2 ? FL.slice(0, 3) : FL, cur = $("sfl").value;
@@ -1408,7 +1500,7 @@ function sform() {
 function spv() {
   var el = $("sprev"), tg = +$("stg").value, s = DEVS[0].sum;
   if (!el) return;
-  if (!tg || !s) { el.innerHTML = ""; return; }
+  if (!tg || !s) { el.innerHTML = ""; if (s && SEL) ypv(); return; }
   if (!HYEAR) { el.innerHTML = '<p class="hint">Working out the coming dates</p>'; hyear(); return; }
   var fl = +$("sfl").value || 0, off = $("sof").value === "0" ? 0 : +$("sof").value * Math.round(+$("smn").value || 0);
   var ev = HYEAR.filter(function (e) { return e.r.type === tg; }), show = ev.slice(0, 3), y = -1;
@@ -1427,16 +1519,25 @@ function spv() {
 }
 function dsty() { for (var i = 0; i < 7; i++) $("dl" + i).classList.toggle("on", $("d" + i).checked); }
 function sreset() {
-  ED = null; $("sft").textContent = "New schedule"; $("sedact").hidden = true; $("stg").value = "0"; $("sof").value = "0"; $("ssk").checked = false; $("ssm").checked = false; ifill("");
+  ED = null; YKIND = 0; YPART = 0; YMASK = YALL; $("sft").textContent = "New schedule"; $("sedact").hidden = true; $("stg").value = "0"; $("sof").value = "0"; $("ssk").checked = false; $("ssm").checked = false; ifill("");
   for (var k = 0; k < 7; k++) $("d" + k).checked = false;
   dsty(); sform();
 }
 function sedit(i) {
-  var j = SEL.sj[i]; ED = j.id; $("sft").textContent = "Edit schedule"; sopen();
+  var j = SEL.sj[i], skp = SEL.sk.indexOf(j.id) >= 0; ED = j.id; YKIND = 0; YPART = 0; YMASK = YALL;
+  $("yos").innerHTML = '<option value="old">' + (skp ? "As before, skips Yom Tov" : "As before, also on Yom Tov") + '</option><option value="wd">Weekdays only</option>'; $("sft").textContent = "Edit schedule"; sopen();
   $("stg").value = "0"; sform(); $("stm").value = j.t;
   for (var k = 0; k < 7; k++) $("d" + k).checked = j.d.indexOf(k) >= 0;
   dsty(); $("sac").value = j.a === "sp" ? "sp" : j.a ? "on" : "off"; if (j.a === "sp") $("sact").value = j.sp / 10; $("ssm").checked = !!j.sm; sform();
   $("ssk").checked = SEL.sk.indexOf(j.id) >= 0; ifill(j.ia || ""); msg("");
+  $("sform").scrollIntoView({ behavior: "smooth", block: "center" });
+}
+function yedit(i) {
+  var r = SEL.yj[i]; ED = "y" + i; $("sft").textContent = "Edit schedule"; sopen();
+  YKIND = 1; YPART = r[1]; YMASK = r[2];
+  $("stg").value = "0"; $("stm").value = mhm(r[0]); for (var k = 0; k < 7; k++) $("d" + k).checked = false;
+  dsty(); $("sac").value = typeof r[6] === "number" ? "sp" : r[3] ? "on" : "off"; if (typeof r[6] === "number") $("sact").value = r[6] / 10; $("ssm").checked = !!r[7];
+  sform(); ifill(r[5] || ""); msg("");
   $("sform").scrollIntoView({ behavior: "smooth", block: "center" });
 }
 function redit(i) {
@@ -1459,29 +1560,35 @@ function ssave() {
     var r = [tg, sg ? sg * mn : 0, on ? 1 : 0, +$("sfl").value, 1];
     if (spa) { r = [tg, r[1], 0, r[3], 1, "", spv]; if (smv) r[7] = 1; }
     else if (ion(d)) r.push(ia);
-    if (typeof ED === "string") {
-      var ri = +ED.slice(1); r[4] = d.rj[ri][4];
-      rchange(function (rj) { rj[ri] = r; }).then(done);
-    } else if (ED !== null) {                     // fixed-time schedule changed into a zman one
-      var old = ED;
-      rchange(function (rj) { rj.push(r); }).then(function () { return after(rpcAt(d.base, "Schedule.Delete", { id: old })); }).then(done);
-    } else rchange(function (rj) { rj.push(r); }).then(done);
-    return;
+    sput("r", r, 4); return;
   }
-  var days = []; for (var k = 0; k < 7; k++) if ($("d" + k).checked) days.push(k);
-  var t = $("stm").value;
-  if (!days.length) { msg("Pick at least one day"); return; }
+  var days = [], t = $("stm").value, yt = ytOk(d) && YKIND === 1; for (var k = 0; k < 7; k++) if ($("d" + k).checked) days.push(k);
   if (!/^\d\d:\d\d$/.test(t)) { msg("Enter a time"); return; }
-  var ts = "0 " + (+t.slice(3)) + " " + (+t.slice(0, 2)) + " * * " + (days.length === 7 ? "*" : days.map(function (x) { return SD[x]; }).join(","));
-  var p = { enable: true, timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? ia && ia + "," + (+t.slice(0, 2) * 60 + +t.slice(3)) : null) }, sk = $("ssk").checked;
-  if (typeof ED === "string") {                   // zman schedule changed into a fixed-time one
-    var zi = +ED.slice(1);
-    after(rpcAt(d.base, "Schedule.Create", p).then(function (c) { return skset(d, c.id, sk); }))
-      .then(function () { return rchange(function (rj) { rj.splice(zi, 1); }); }).then(done);
-    return;
+  if (yt) {
+    var hols = YN.reduce(function (m, x, i) { return x[YPART] && (YMASK & (1 << i)) ? m | (1 << i) : m; }, 0);
+    if (!YPART) { msg("Choose Erev, 1st day or 2nd day"); return; }
+    if (!hols) { msg("Choose at least one Yom Tov"); return; }
+    var y = [+t.slice(0, 2) * 60 + +t.slice(3), YPART, YMASK === YALL ? YALL : hols, on ? 1 : 0, 1];
+    if (spa) { y.push("", spv); if (smv) y[7] = 1; } else if (ion(d) && ia) y.push(ia);
+    sput("y", y, 4); return;
   }
-  var eid = ED; if (eid !== null) p.id = eid;
-  after(rpcAt(d.base, eid === null ? "Schedule.Create" : "Schedule.Update", p).then(function (c) { return skset(d, eid === null ? c.id : eid, sk); })).then(done);
+  if (!days.length) { msg("Pick at least one day"); return; }
+  var ts = "0 " + (+t.slice(3)) + " " + (+t.slice(0, 2)) + " * * " + (days.length === 7 ? "*" : days.map(function (x) { return SD[x]; }).join(","));
+  var p = { timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? ia && ia + "," + (+t.slice(0, 2) * 60 + +t.slice(3)) : null) };
+  var keep = ytOk(d) && !$("yold").hidden && $("yos").value === "old", wd = ytOk(d) && !keep, sk = keep ? d.sk.indexOf(ED) >= 0 : !wd && $("ssk").checked;
+  var eid = typeof ED === "number" ? ED : null, was = ED; if (eid !== null) p.id = eid;
+  if (eid === null || (d.sum.paused || []).indexOf(eid) < 0) p.enable = true;   // one that's paused for Yom Tov stays paused
+  after(rpcAt(d.base, eid === null ? "Schedule.Create" : "Schedule.Update", p).then(function (c) { var id = eid === null ? c.id : eid; return skset(d, id, sk).then(function () { return wdset(d, id, wd); }); }))
+    .then(function () { return eid === null ? sgone(was) : null; }).then(done);
+}
+function sput(k, r, en) {                         // a candle lighting / Motzei ("r") or Yom Tov ("y") schedule: in its own place, or new and the old one goes
+  var ch = k === "y" ? ychange : rchange, was = ED, i = typeof was === "string" && was.charAt(0) === k ? +was.slice(1) : -1;
+  ch(function (l) { if (i >= 0) { r[en] = l[i][en]; l[i] = r; } else l.push(r); }).then(function () { return i >= 0 ? null : sgone(was); }).then(done);
+}
+function sgone(was) {                             // a schedule that was changed into another kind: remove the old one
+  var d = SEL; if (was === null) return null;
+  if (typeof was === "string") return (was.charAt(0) === "y" ? ychange : rchange)(function (l) { l.splice(+was.slice(1), 1); });
+  return after(rpcAt(d.base, "Schedule.Delete", { id: was }).then(function () { return skset(d, was, false); }).then(function () { return wdset(d, was, false); }));
 }
 
 // ------------------------------------------------------------------ zmanim settings (the same on every device)
@@ -1855,6 +1962,8 @@ function wk(n) {
         });
       });
     });
+    var ytd = {};                                  // Erev and Yom Tov days of this week: [part, holiday]
+    for (var q = 0; q < 7; q++) { var g = new Date((sun + q * 86400) * 1000), h = new hc.HDate(new Date(g.getUTCFullYear(), g.getUTCMonth(), g.getUTCDate(), 12)), y = YH[h.getMonth() + "-" + h.getDate()]; if (y) ytd[sun / 86400 + q] = y; }
     // fixed-time schedules that fall on Shabbos / Yom Tov
     DEVS.forEach(function (d) {
       if (d.core === undefined || d.dead) return;
@@ -1866,10 +1975,14 @@ function wk(n) {
           if (j.d.indexOf(k) < 0) continue;
           var t = wallIn(sun + k * 86400 + sec, L.tz);
           if (!win.some(function (w) { return t >= w[0] && t < w[1]; })) continue;
+          if (isWd(d, j) && ytd[sun / 86400 + k]) continue;            // a weekday schedule: not on Erev Yom Tov or Yom Tov
           var tick = (d.sk || []).indexOf(j.id) >= 0, isYt = ytw.some(function (w) { return t >= w[0] && t < w[1]; }), skip = tick && (isYt || !ytOnly(d));
           items.push({ t: t, on: j.a, skip: skip, warn: !skip, why: d.name + ": " + j.t + " schedule" + (skip ? ", skipped for " + skDays(d) : isYt ? ", runs on Yom Tov (not set to skip)" : tick ? ", runs on Shabbos (Skip is for Yom Tov only)" : ", runs on Shabbos") });
         }
       });
+    });
+    DEVS.forEach(function (d) {                    // Yom Tov schedules
+      (d.yj || []).forEach(function (r) { for (var k = 0; k < 7; k++) { var y = ytd[sun / 86400 + k]; if (r[4] && y && y[0] === r[1] && (r[2] & (1 << (y[1] - 1)))) items.push({ t: wallIn(sun + k * 86400 + r[0] * 60, L.tz), on: typeof r[6] === "number" || !!r[3], why: d.name + ": " + mhm(r[0]) + " schedule, " + yName(y[0], y[1]) + (typeof r[6] === "number" ? ", " + yAct(r) : "") }); } });
     });
     items.sort(function (x, y) { return x.t - y.t || (y.info ? 1 : 0) - (x.info ? 1 : 0); });
     var html = '<p class="wk-head">' + esc(dayTitle(sun) + " to " + dayTitle(sun + 6 * 86400)) + ", " + esc(L.name || L.id) + "</p>", day = null;
@@ -2308,9 +2421,13 @@ document.getElementById("app").outerHTML =
       '<button class="add" id="sadd" onclick="sadd()">+ Add a schedule</button>' +
       '<div class="form" id="sform" hidden><h4 id="sft">New schedule</h4>' +
         '<label>When<select id="stg" onchange="sform()"><option value="0">At a fixed time</option><option value="1">At candle lighting</option><option value="2">At Motzei Shabbos / YT</option></select></label>' +
-        '<div id="fx"><label>Time<input type="time" id="stm" value="07:00"></label><div class="days" id="days" role="group" aria-label="Days"></div>' +
-          '<label class="check"><input type="checkbox" id="ssk"><span id="sskt">Skip on Yom Tov</span></label>' +
-          '<p class="hint isub" id="sskh">From candle lighting until Motzei on Yom Tov. It still runs on an ordinary Shabbos. To stop that, leave out Sat (and Fri for evening times) and use schedules at candle lighting and Motzei.</p></div>' +
+        '<div id="fx"><label>Time<input type="time" id="stm" value="07:00" oninput="spv()"></label>' +
+          '<div class="seg yseg" id="ykinds" role="group" aria-label="Days" hidden><button type="button" id="yk0" aria-pressed="true" onclick="ykind(0)">Weekdays</button><button type="button" id="yk1" aria-pressed="false" onclick="ykind(1)">Yom Tov</button></div>' +
+          '<div id="yt" hidden><div class="ychips" id="yparts" role="group" aria-label="Which day"></div><div class="ychips" id="yhols" role="group" aria-label="Which Yom Tov"></div><div id="yprev" class="sprev" aria-live="polite"></div></div>' +
+          '<div id="wk"><div class="days" id="days" role="group" aria-label="Days"></div>' +
+          '<label id="yold" hidden>This schedule is from before the Yom Tov schedules<select id="yos" onchange="yform()"></select></label><p class="hint" id="wprev" hidden></p>' +
+          '<label class="check" id="sskl"><input type="checkbox" id="ssk"><span id="sskt">Skip on Yom Tov</span></label>' +
+          '<p class="hint isub" id="sskh">From candle lighting until Motzei on Yom Tov. It still runs on an ordinary Shabbos. To stop that, leave out Sat (and Fri for evening times) and use schedules at candle lighting and Motzei.</p></div></div>' +
         '<div id="zm" hidden><label>Timing<span class="pair"><select id="sof" onchange="sform()"><option value="0">At the time</option><option value="-1">Minutes before</option><option value="1">Minutes after</option></select>' +
           '<input type="number" id="smn" min="1" max="180" value="10" aria-label="Minutes" oninput="spv()"></span></label>' +
           '<label>Applies to<select id="sfl" onchange="spv()"></select></label><div id="sprev" class="sprev" aria-live="polite"></div></div>' +

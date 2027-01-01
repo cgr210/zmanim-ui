@@ -386,3 +386,20 @@ option:disabled { color: var(--muted); }
 .smsd h3 { font-size: 15px; margin: 12px 0 2px; color: var(--muted); }
 .smsd p { margin: 0; }
 .smsq { display: block; border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px; margin: 5px 0; background: var(--bg); overflow-wrap: anywhere; }
+
+/* schedules for weekdays or Yom Tov */
+.sch-h { list-style: none; border-bottom: 1px solid var(--line); }
+.sch-h h4 { margin: 18px 0 6px; font-size: 15px; color: var(--muted); }
+.sch-h:first-child h4 { margin-top: 4px; }
+.sch-h + .sch { border-top: 0; }
+.sch-w { margin: 4px 0 10px; padding: 10px 12px; border: 1.5px solid #c0392b; border-radius: 10px; font-size: 15px; }
+.yseg { display: flex; margin: 8px 0; }
+.yseg[hidden] { display: none; }
+.yseg button { flex: 1; min-height: 44px; }
+.ychips { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0; }
+.ychips button { font: inherit; font-size: 15px; min-height: 44px; padding: 8px 12px; color: inherit; background: none; border: 1.5px solid var(--line); border-radius: 10px; cursor: pointer; }
+.ychips button[aria-pressed="true"] { background: var(--sky-low); border-color: var(--sky-low); color: #fff; }
+.ychips button:disabled { opacity: .4; cursor: default; }
+#yparts button { flex: 1; }
+@media (max-width: 559px) { #yprev .sprev-r { display: none; } }
+@media (prefers-color-scheme: dark) { .ychips button[aria-pressed="true"], .yseg button[aria-pressed="true"], #days label.on { background: var(--sky-text); border-color: var(--sky-text); color: var(--sky-top); } }
