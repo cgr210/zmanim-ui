@@ -197,11 +197,12 @@ Shelly.addStatusHandler(function (e) {
 //   second press while that timer runs: s2 = 0 nothing, 1 = a2 for m2 minutes
 //   v9.1: m = 9999 is "until room empty" (see the occupancy sensor below). The page may add a 6th part, the time of
 //   the schedule, so that two schedules with the same rule can be told apart
+//   v9.3: 7th and 8th part: the minutes the room must be empty, for the first and for the second press (0 or none: the room's own)
 let PT = {};   // per relay: running press timer {h, base: state before the first press, r: rule}, or oc: waiting for an empty room
 function pressRule(s) {
   if (!s) return null;
   let p = [], c = 0;
-  for (let i = 0; i < 5; i++) { let q = s.indexOf(",", c); if (q < 0) q = s.length; p.push(num(s.slice(c, q))); c = q + 1; }
+  for (let i = 0; i < 8; i++) { let q = s.indexOf(",", c); if (q < 0) q = s.length; p.push(c < q ? num(s.slice(c, q)) : 0); c = q + 1; }
   return p;
 }
 function ocKeep(c, v) { call("KVS.Set", { key: kk("zmanim_iw", c), value: v }); }   // a press that waits for an empty room outlives a power cut
@@ -216,7 +217,7 @@ function pressBack(c, why) {                  // the press is over: back to how 
     setOut(c, p.base, why);
   });
 }
-function pressAct(c, on, mins, base, rs, why) {
+function pressAct(c, on, mins, base, rs, why, em) {
   let oc = mins === 9999;
   if (oc && holyNow) { print("Input " + c + ": the sensor is off on Shabbos/Yom Tov"); return; }
   pressEnd(c);
@@ -224,13 +225,13 @@ function pressAct(c, on, mins, base, rs, why) {
   if (!mins) return;                          // until the next schedule
   if (!oc) { PT[c] = { base: base, r: rs, h: Timer.set(mins * 60000, false, function () { pressBack(c, "Input timer ended"); }) }; return; }
   ocKeep(c, (base ? "1" : "0") + rs);
-  ocStart(c, base, rs);
+  ocStart(c, base, rs, em);
 }
-function ocStart(c, base, rs) {
-  let t = now(), p = PT[c] = { base: base, r: rs, oc: true, st: t, ok: t, em: 10, mx: 120, u: "" };
+function ocStart(c, base, rs, em) {            // em: minutes empty, when the rule has its own
+  let t = now(), p = PT[c] = { base: base, r: rs, oc: true, st: t, ok: t, em: em || 10, mx: 120, u: "" };
   call("KVS.Get", { key: kk("zmanim_io", c) }, function (r, e) {
     if (e !== 0 || !r || !r.value) return;    // no sensor (any more): the longest time decides
-    try { let a = JSON.parse(r.value); p.em = a[3]; p.mx = a[4]; p.u = "http://" + a[0] + "/script/" + a[1] + "/occ?" + a[2]; } catch (x) { }
+    try { let a = JSON.parse(r.value); if (!em) p.em = a[3]; p.mx = a[4]; p.u = "http://" + a[0] + "/script/" + a[1] + "/occ?" + a[2]; } catch (x) { }
   });
 }
 
@@ -268,7 +269,9 @@ function loadSens() {
 function loadWait(c) {                        // after a restart: was a press waiting for an empty room?
   call("KVS.Get", { key: kk("zmanim_iw", c) }, function (r, e) {
     let v = (e === 0 && r && r.value) || "", st = Shelly.getComponentStatus("switch:" + c);
-    if (v && !PT[c] && !SN[c] && st && st.output) ocStart(c, v.charAt(0) === "1", v.slice(1));
+    if (!v || PT[c] || SN[c] || !st || !st.output) return;
+    let p = pressRule(v.slice(1));
+    ocStart(c, v.charAt(0) === "1", v.slice(1), p && p[1] === 9999 ? p[6] : p ? p[7] : 0);
   });
 }
 function sensOk() {                           // may it have power? Only when the next candle lighting or Motzei is known
@@ -335,9 +338,9 @@ function onPress(c) {
       let rs = (e2 === 0 && r2 && r2.value) || "", p = pressRule(rs), t = PT[c];
       if (!p) { print("Input " + c + ": not active now"); return; }
       if (t && t.r === rs) {                  // second press while the first press's timer runs
-        if (p[2]) pressAct(c, p[3] === 1, p[4], t.base, rs, "Input, 2nd press");
+        if (p[2]) pressAct(c, p[3] === 1, p[4], t.base, rs, "Input, 2nd press", p[7]);
         else print("Input " + c + ": 2nd press does nothing");
-      } else pressAct(c, p[0] === 1, p[1], t && t.r === "t" ? t.base : cur, rs, "Input");
+      } else pressAct(c, p[0] === 1, p[1], t && t.r === "t" ? t.base : cur, rs, "Input", p[6]);
     });
   });
 }
@@ -374,7 +377,7 @@ function apiData(c) {
   let h = CFG.holy;
   let d = { now: n ? fmtShort(n) : "clock not set", relay: !!(st && st.output), next: [], hist: [],
             cfg: { c: h.candleMins, hm: h.havMode, g: h.geo, rt: h.rtMins, il: h.israel, ps: h.pauseSchedules, l: CFG.loc }, paused: paused };
-  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 92;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah", v9.1: occupancy sensor (sn: seconds empty, power allowed, holy; wt: a press waits for an empty room), v9.2: "until room empty" by text (txOcc), a sensor's power runs out by itself
+  d.ts = n; d.off = offsetSec; d.holy = false; d.yt = false; d.made = made; d.ch = c; d.chs = []; d.v = 93;   // v8.5: input presses, v8.6: temperature set-points, v8.8: skip = Yom Tov only (yt), v8.9: "Motzei" instead of "Havdalah", v9.1: occupancy sensor (sn: seconds empty, power allowed, holy; wt: a press waits for an empty room), v9.2: "until room empty" by text (txOcc), a sensor's power runs out by itself, v9.3: minutes empty on each schedule
   for (let i = 0; i < CH.length; i++) {
     let k = Shelly.getComponentConfig("switch:" + CH[i]);
     d.chs.push([CH[i], (k && k.name) || ""]);

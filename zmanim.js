@@ -506,6 +506,9 @@ function ocWhy(d) {                               // why "until room empty" can'
   return !ocNew(d) ? "“Until room empty” needs script v9.1 on this Shelly." : !d.room ? "“Until room empty” needs a room with an occupancy sensor. This output has no room yet: Settings, Manage devices." :
     !ocSens(d) ? "“Until room empty” needs an occupancy sensor. " + d.room + " has none." : !ocNew(ocSens(d)) ? "“Until room empty” needs script v9.1 on the sensor's Shelly." : "";
 }
+function ocOwn(d) { return !!(d && d.sum && d.sum.v >= 93); }   // the script knows minutes empty of a schedule's own
+function ocMin(d, m) { var x = ocSens(d); return (ocOwn(d) && m) || (x ? x.rocc[0] : 0); }   // the minutes that count: the schedule's, else the room's
+function ocMt(d, m) { var n = ocMin(d, m); return " until room empty" + (n ? " for " + n + " min" : ""); }
 function ocUses(rs) { return !!rs && String(rs).split(",").some(function (x, i) { return (i === 1 || i === 4) && +x === OC; }); }
 function ocSync() {                               // after loading or saving: every script knows its sensor
   var all = DEVS.every(function (d) { return d.ld && !d.err && !d.dead && d.core !== undefined; }), p = Promise.resolve(), who = MYIP ? Promise.resolve(MYIP) : myIp().catch(function () { return ""; });
@@ -1025,26 +1028,26 @@ function jcalls(d, on, ia, sp, sm) {             // a time schedule: switch, plu
   if (ia !== null && ia !== undefined) c.push({ method: "KVS.Set", params: { key: ikey(d, "zmanim_ia"), value: ia } });
   return c;
 }
-function itxt(rs) {
+function itxt(rs, d) {
   if (!rs) return "Press does nothing";
   var p = rs.split(",").map(Number);
-  function a(on, m) { return (on ? "on" : "off") + (m === OC ? " until room empty" : m ? " for " + m + " min" : ""); }
-  return "Press: " + a(p[0], p[1]) + (p[1] ? (p[2] ? ", again: " + a(p[3], p[4]) : ", again: nothing") : "");
+  function a(on, m, e) { return (on ? "on" : "off") + (m === OC ? ocMt(d, e) : m ? " for " + m + " min" : ""); }
+  return "Press: " + a(p[0], p[1], p[6]) + (p[1] ? (p[2] ? ", again: " + a(p[3], p[4], p[7]) : ", again: nothing") : "");
 }
-function isent(rs) {                            // the rule in words: "a press turns it on for 20 min; a second press ..."
+function isent(rs, d) {                            // the rule in words: "a press turns it on for 20 min; a second press ..."
   if (!rs) return "a press does nothing";
   var p = rs.split(",").map(Number);
-  function a(on, m) { return "turns it " + (on ? "on" : "off") + (m === OC ? " until room empty" : m ? " for " + m + " min" : " until the next schedule"); }
-  return "a press " + a(p[0], p[1]) + (p[1] ? "; a second press before that " + (p[2] ? a(p[3], p[4]) : "does nothing") : "");
+  function a(on, m, e) { return "turns it " + (on ? "on" : "off") + (m === OC ? ocMt(d, e) : m ? " for " + m + " min" : " until the next schedule"); }
+  return "a press " + a(p[0], p[1], p[6]) + (p[1] ? "; a second press before that " + (p[2] ? a(p[3], p[4], p[7]) : "does nothing") : "");
 }
-function itag(d, rs) { return ion(d) && rs !== undefined && rs !== null ? '<span class="tag">' + esc(itxt(rs)) + "</span>" + (ocUses(rs) && d.ld && ocWhy(d) ? '<span class="tag tag-w">No sensor in its room: ends after ' + OCD[1] / 60 + " hours</span>" : "") : ""; }
+function itag(d, rs) { return ion(d) && rs !== undefined && rs !== null ? '<span class="tag">' + esc(itxt(rs, d)) + "</span>" + (ocUses(rs) && d.ld && ocWhy(d) ? '<span class="tag tag-w">No sensor in its room: ends after ' + OCD[1] / 60 + " hours</span>" : "") : ""; }
 function ipShow() {                              // the output's input settings, in Manage devices
   var d = OD; if (!d) return;
   var ok = iok(d), on = ok && ion(d);
   $("iold").hidden = ok; $("iset").hidden = !ok;
   $("ien").checked = on; $("ish").checked = ok && (!on || String(d.inp || "").charAt(2) === "1"); $("ish").disabled = !on;          // first time on: "Ignore it on Shabbos and Yom Tov" is ticked
   $("inow").hidden = !on;
-  if (on) $("inow").textContent = "Right now: " + isent(d.ia) +
+  if (on) $("inow").textContent = "Right now: " + isent(d.ia, d) +
     (String(d.inp).charAt(2) === "1" && d.sum && d.sum.holy ? " (but it's Shabbos/Yom Tov, so presses are ignored)" : "") + ".";
 }
 function ishow() {                               // input part of the schedule form
@@ -1055,8 +1058,9 @@ function ishow() {                               // input part of the schedule f
   var no = ocWhy(d), oc1 = act && $("im1").value === "2", s2 = $("is2").value !== "0";
   [["im1", "ia1"], ["im2", "is2"]].forEach(function (x) { var o = $(x[0]).options[2], off = $(x[1]).value === "off"; o.disabled = !!no || off; if (off && $(x[0]).value === "2") $(x[0]).value = "0"; });
   oc1 = act && $("im1").value === "2"; tm = act && $("im1").value === "1";
-  $("ioc").hidden = !act; $("ioc").textContent = no || "“Until room empty”: " + d.room + " must be empty for " + ocSens(d).rocc[0] + " minutes. A schedule still switches it on time, and on Shabbos and Yom Tov the sensor is off, so such a press does nothing.";
+  $("ioc").hidden = !act; $("ioc").textContent = no || "“Until room empty”: " + (ocOwn(d) ? "it goes off when " + d.room + " has been empty for that long." : d.room + " must be empty for " + ocSens(d).rocc[0] + " minutes. To set it on each schedule, this Shelly needs script v9.3.") + " A schedule still switches it on time, and on Shabbos and Yom Tov the sensor is off, so such a press does nothing.";
   $("ifirst").hidden = !act; $("in1").hidden = !tm; $("isec").hidden = !(tm || oc1);
+  $("oe1").hidden = !(oc1 && ocOwn(d)); $("oe2").hidden = !(s2 && $("im2").value === "2" && ocOwn(d));
   $("im2l").hidden = !s2; $("in2").hidden = !(s2 && $("im2").value === "1");
 }
 function ifill(rs) {
@@ -1065,8 +1069,10 @@ function ifill(rs) {
   function m(x) { return x === OC ? "2" : x ? "1" : "0"; }
   $("ia1").value = p && !p[0] ? "off" : "on"; $("im1").value = p ? m(p[1]) : "0"; $("in1").value = (p && p[1] !== OC && p[1]) || 20;
   $("is2").value = p && p[2] ? (p[3] ? "on" : "off") : "0"; $("im2").value = p ? m(p[4]) : "0"; $("in2").value = (p && p[4] !== OC && p[4]) || 20;
+  $("oen1").value = ocMin(SEL, p && p[1] === OC && p[6]) || OCD[0]; $("oen2").value = ocMin(SEL, p && p[4] === OC && p[7]) || OCD[0];
   ishow();
 }
+function istamp(ia, t) { if (!ia) return ia; var p = ia.split(","); p[5] = +t.slice(0, 2) * 60 + +t.slice(3); return p.join(","); }
 function iread() {                               // the form's rule, or false if a number is wrong
   if ($("iac").value !== "1") return "";
   function mins(sel, inp) {
@@ -1076,9 +1082,12 @@ function iread() {                               // the form's rule, or false if
     if (!(m >= 1 && m <= 720)) { msg("Press minutes must be between 1 and 720"); throw 0; }
     return m;
   }
+  function emp(i) { var m = Math.round(+$(i).value); if (!(m >= 1 && m <= 240)) { msg("Minutes empty must be between 1 and 240"); throw 0; } return m; }
   try {
     var m1 = mins("im1", "in1"), s2 = m1 ? $("is2").value : "0", m2 = s2 !== "0" ? mins("im2", "in2") : 0;
-    return [$("ia1").value === "on" ? 1 : 0, m1, s2 !== "0" ? 1 : 0, s2 === "on" ? 1 : 0, m2].join(",");
+    var r = [$("ia1").value === "on" ? 1 : 0, m1, s2 !== "0" ? 1 : 0, s2 === "on" ? 1 : 0, m2];
+    if (ocOwn(SEL) && (m1 === OC || m2 === OC)) r.push(0, m1 === OC ? emp("oen1") : 0, m2 === OC ? emp("oen2") : 0);   // the 6th: the schedule's time, see istamp
+    return r.join(",");
   } catch (e) { return false; }
 }
 function spforce(d) {                           // after a change: the set-point of the time schedule that ran last
@@ -1473,7 +1482,7 @@ function ssave() {
   if (!days.length) { msg("Pick at least one day"); return; }
   if (!/^\d\d:\d\d$/.test(t)) { msg("Enter a time"); return; }
   var ts = "0 " + (+t.slice(3)) + " " + (+t.slice(0, 2)) + " * * " + (days.length === 7 ? "*" : days.map(function (x) { return SD[x]; }).join(","));
-  var p = { enable: true, timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? ia && ia + "," + (+t.slice(0, 2) * 60 + +t.slice(3)) : null) }, sk = $("ssk").checked;
+  var p = { enable: true, timespec: ts, calls: spa ? jcalls(d, "sp", null, spv, smv) : jcalls(d, on, ion(d) ? istamp(ia, t) : null) }, sk = $("ssk").checked;
   if (typeof ED === "string") {                   // zman schedule changed into a fixed-time one
     var zi = +ED.slice(1);
     after(rpcAt(d.base, "Schedule.Create", p).then(function (c) { return skset(d, c.id, sk); }))
@@ -2320,11 +2329,11 @@ document.getElementById("app").outerHTML =
         '<div id="ifm" class="ifm" hidden><h5>Input, from this schedule until the next</h5>' +
           '<label>A press<select id="iac" onchange="ishow()"><option value="0">Does nothing</option><option value="1">Switches the output</option></select></label>' +
           '<div id="ifirst"><label>First press<span class="pair"><select id="ia1"><option value="on">Turn on</option><option value="off">Turn off</option></select>' +
-            '<select id="im1" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty</option></select>' +
-            '<input type="number" id="in1" min="1" max="720" value="20" aria-label="Minutes"></span></label>' +
+            '<select id="im1" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty for</option></select>' +
+            '<input type="number" id="in1" min="1" max="720" value="20" aria-label="Minutes"><span id="oe1" class="oe" hidden><input type="number" id="oen1" min="1" max="240" value="10" aria-label="Minutes empty">min</span></span></label>' +
           '<div id="isec"><label>Second press, before the first has ended<span class="pair"><select id="is2" onchange="ishow()"><option value="0">Does nothing</option><option value="on">Turn on</option><option value="off">Turn off</option></select>' +
-            '<span id="im2l"><select id="im2" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty</option></select></span>' +
-            '<input type="number" id="in2" min="1" max="720" value="20" aria-label="Minutes"></span></label>' +
+            '<span id="im2l"><select id="im2" onchange="ishow()"><option value="0">Until the next schedule</option><option value="1">For minutes</option><option value="2">Until room empty for</option></select></span>' +
+            '<input type="number" id="in2" min="1" max="720" value="20" aria-label="Minutes"><span id="oe2" class="oe" hidden><input type="number" id="oen2" min="1" max="240" value="10" aria-label="Minutes empty">min</span></span></label>' +
             '<p class="hint">When it ends it switches back to how it was before the first press. After that the next press is a first press again.</p></div></div>' +
         '<p class="hint" id="ioc" hidden></p></div>' +
         '<div class="row"><button class="primary" onclick="ssave()">Save schedule</button><button onclick="sclose()">Cancel</button>' +
@@ -2332,9 +2341,10 @@ document.getElementById("app").outerHTML =
       '</div>' +
       '<p class="note" id="smsg" aria-live="polite"></p></div>' +
     '<div class="tabp" id="t-oc" role="tabpanel" hidden><p class="oc-big" id="oc-now" aria-live="polite"></p><p id="oc-room"></p>' +
-      '<div class="form"><label>Room empty for this many minutes, then the lights go off<input type="number" id="oc1" min="1" max="240"></label>' +
+      '<div class="form"><label>Usual minutes empty, before the lights go off<input type="number" id="oc1" min="1" max="240"></label>' +
       '<label>If the sensor doesn\'t answer, lights go off after this many minutes<input type="number" id="oc2" min="5" max="720"></label>' +
       '<div class="row"><button class="primary" onclick="ocSave()">Save</button></div><p class="note" id="ocmsg" aria-live="polite"></p></div>' +
+      '<p class="hint">Each schedule can have its own minutes empty. The usual minutes are what a new schedule starts with. They also count for schedules without their own, and for text messages.</p>' +
       '<p class="hint">The sensor has power all the time, also when no light is using it. Before candle lighting its power is cut, until Motzei. It never turns a light on.</p></div>' +
     '<div class="tabp" id="t-up" role="tabpanel" hidden><ul id="up" class="evs"></ul></div>' +
     '<div class="tabp" id="t-hist" role="tabpanel" hidden><div class="ph"><p class="hint">Last switching on this output.</p><button class="ph-btn" onclick="hclear()">Clear</button></div><ul id="hist" class="evs"></ul></div>' +

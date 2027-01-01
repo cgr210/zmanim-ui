@@ -386,3 +386,5 @@ option:disabled { color: var(--muted); }
 .smsd h3 { font-size: 15px; margin: 12px 0 2px; color: var(--muted); }
 .smsd p { margin: 0; }
 .smsq { display: block; border: 1px solid var(--line); border-radius: 12px; padding: 7px 12px; margin: 5px 0; background: var(--bg); overflow-wrap: anywhere; }
+.oe { display: inline-flex; align-items: center; gap: 6px; }
+.oe[hidden] { display: none; }
